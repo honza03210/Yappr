@@ -9,9 +9,9 @@ import {UIManager} from "../ui/ui-manager";
 export function RoomJoin(signaling: Signaling) {
     signaling.IceCandidateQueue = {};
 
-    let username = UIManager.appUI.nameInput.value != "" ? UIManager.appUI.nameInput.value : `user-${Math.random().toString(36).substring(2, 10)}`;
-    UIManager.appUI.nameInput.value = username;
-    UIManager.appUI.nameInput.dispatchEvent(new Event("change"));
+    // nobody typed a name: make one up for this join only (the field stays empty)
+    const typed = UIManager.appUI.nameInput.value.trim();
+    const username = typed || `user-${Math.random().toString(36).substring(2, 10)}`;
 
     signaling.joinPayload = {
         roomId: UIManager.appUI.roomIDInput.value,

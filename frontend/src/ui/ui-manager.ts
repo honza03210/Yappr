@@ -23,7 +23,7 @@ interface OpenRoom {
 const ROOM_HINT = "Same name as your friends. A new name starts a new room.";
 const GENERATED_NAME = /^user-[a-z0-9]{8}$/;
 /** touch screens have no M key to press */
-const touchOnly = () => matchMedia("(hover: none)").matches;
+const touchOnly = () => matchMedia("(pointer: coarse) and (hover: none)").matches;
 let roomHintTimer: ReturnType<typeof setTimeout> | undefined;
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -409,7 +409,7 @@ export class UIManager {
         const wasReconnecting = UIManager.state === "reconnecting";
         Status.clear("connection");
         UIManager.showFormError("");
-        const name = UIManager.appUI.nameInput.value;
+        const name = UIManager.signaling.joinPayload?.name ?? UIManager.appUI.nameInput.value;
         const generated = GENERATED_NAME.test(name);
         if (!generated) storeName(name);
         document.getElementById("selfName")!.textContent = name;
@@ -448,7 +448,7 @@ export class UIManager {
         // whatever the refusal, "Joining…" is over
         Status.clear("connection");
         if (message === "Invalid password") {
-            UIManager.failJoin(`Wrong password for ${UIManager.roomName}. Ask whoever started the room.`, ui.passwordInput);
+            UIManager.failJoin("Wrong password. Ask whoever started the room.", ui.passwordInput);
         } else {
             UIManager.failJoin(serverErrorText(message));
         }

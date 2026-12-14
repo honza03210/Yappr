@@ -27,6 +27,7 @@
     <div class="band-title">
         <h1 id="channelName" dir="auto">Tune in</h1>
         <p class="band-count" id="peopleCount" hidden><b id="peopleNumber">1</b> <span id="peopleWord">person</span> here</p>
+        <p class="band-count band-off">Off air</p>
     </div>
     <div class="band-meta">
         <span class="wordmark">Yappr</span>
@@ -110,7 +111,9 @@
                 </span>
             </label>
             <div class="you-actions">
-                <button type="button" class="quiet copy-invite">Copy invite link</button>
+                <button type="button" class="key-secondary copy-invite">
+                    <svg class="icon" aria-hidden="true"><use href="#i-link"/></svg> Copy invite link
+                </button>
                 <button type="button" id="downloadStatsButton" class="quiet hidden">Download statistics</button>
                 <button type="button" id="leaveRoomButton" class="leave">
                     <svg class="icon" aria-hidden="true"><use href="#i-leave"/></svg> Leave room

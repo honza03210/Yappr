@@ -145,6 +145,16 @@ button { cursor: pointer; }
     font: 600 var(--t-lead)/1 var(--font-ui);
     white-space: nowrap;
 }
+.band-off { display: none; }
+body[data-state="left"] .band-off { display: block; }
+/* after leaving, the band goes dark: a glance must not read as "still in the room" */
+body[data-state="left"] .band {
+    background: var(--panel);
+    color: var(--text-faint);
+    border-bottom: 1px solid var(--seam);
+}
+body[data-state="left"] .band-off { color: var(--text-soft); }
+body[data-state="left"] .chip[data-linked="true"] { background: none; border-color: var(--seam-strong); color: var(--text-soft); }
 .band-count b {
     font: 800 var(--t-key)/1 var(--font-label);
     margin-right: 0.15em;
@@ -610,8 +620,9 @@ input[aria-invalid="true"]:focus-visible { box-shadow: inset 0 0 0 1px var(--pro
 .mic-key[aria-pressed="true"] .meter i.lit { background: var(--seam-strong); }
 
 .you-actions {
-    margin-top: auto;
-    padding-top: var(--s6);
+    margin-top: var(--s2);
+    padding-top: var(--s5);
+    border-top: 1px solid var(--seam);
     display: flex;
     flex-direction: column;
     gap: var(--s3);
@@ -664,10 +675,14 @@ input[aria-invalid="true"]:focus-visible { box-shadow: inset 0 0 0 1px var(--pro
     .bars i { width: 0.5rem; }
     .dist { font-size: var(--t-lead); }
     .peer-mute { width: var(--hit); height: var(--hit); }
+    /* no room for a tag beside long names: the avatar lights up instead, so rows keep one height */
+    .on-air-tag { display: none; }
+    .peer[data-speaking="true"] .avatar { outline: 3px solid var(--on-air); outline-offset: -3px; }
+    .peer[data-speaking="true"]:is([data-muted="true"], [data-bars="0"], [data-sound="off"]) .avatar { outline-color: var(--seam-strong); }
 
     /* the mic key is a bar along the bottom edge, always in thumb reach */
     body[data-state="in-room"],
-    body[data-state="reconnecting"] { padding-bottom: 6.5rem; }
+    body[data-state="reconnecting"] { padding-bottom: calc(6.5rem + env(safe-area-inset-bottom)); }
     .you { gap: var(--s4); }
     .you .mic-key {
         position: fixed;
@@ -710,6 +725,22 @@ input[aria-invalid="true"]:focus-visible { box-shadow: inset 0 0 0 1px var(--pro
     .peer { min-height: 4rem; padding: var(--s2) 0; }
     .mic-key { padding: var(--s3) var(--s4); }
     .mic-label { font-size: var(--t-title); }
+}
+
+/* short phones (landscape): the mic bar shrinks to one line so the people list keeps the screen */
+@media (max-width: 60rem) and (max-height: 34rem) {
+    body[data-state="in-room"],
+    body[data-state="reconnecting"] { padding-bottom: calc(3.75rem + env(safe-area-inset-bottom)); }
+    .you .mic-key {
+        grid-template-areas: "icon label meter";
+        padding-block: var(--s2) calc(var(--s2) + env(safe-area-inset-bottom));
+    }
+    .you .mic-hint { display: none; }
+    .mic-icon .icon { width: 1.75rem; height: 1.75rem; }
+    .mic-key .meter { height: 1.25rem; }
+    #channelName, #channelName[data-size] { font-size: var(--t-key); }
+    .band { flex-wrap: nowrap; align-items: center; padding-block: var(--s2); }
+    .band-meta { order: 0; width: auto; gap: var(--s4); }
 }
 
 @media (prefers-reduced-motion: reduce) {
