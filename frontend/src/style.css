@@ -201,3 +201,15 @@ input:checked {
 .visualization-canvas {
     display: block;
 }
+.checkbox-label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 8px;
+    font-size: 0.85em;
+    cursor: pointer;
+}
+
+.menu-button.muted {
+    background-color: rgba(255, 80, 80, 0.85);
+}

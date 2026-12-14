@@ -131,19 +131,40 @@ export class UIManager {
      */
     static async initAudio() {
         this.appUI.audioCtx = new AudioContext();
+        // voice processing is on by default - without it, anyone on speakers echoes everyone else back.
+        // Headphone users can turn it off for more natural, stereo sound.
+        const processing = (document.getElementById("voiceProcessing") as HTMLInputElement | null)?.checked ?? true;
         const stream = await navigator.mediaDevices
             .getUserMedia({
                 audio: {
-                    echoCancellation: false,
-                    noiseSuppression: false,
-                    autoGainControl: false,
-                    channelCount: 2,
+                    echoCancellation: processing,
+                    noiseSuppression: processing,
+                    autoGainControl: processing,
+                    // echo cancellation works on mono audio
+                    channelCount: processing ? 1 : 2,
                     sampleRate: 48000,
                     sampleSize: 16,
                 }
             })
         BindStreamAnimation(stream, this.appUI.audioCtx!);
         this.appUI.localAudioStream = stream;
+        (document.getElementById("voiceProcessing")?.parentElement as HTMLElement | null)?.style.setProperty("display", "none");
+        this.EnableMuteButton(stream);
+    }
+
+    /**
+     * Shows the button muting the own microphone (the track stays live, it just sends silence)
+     */
+    static EnableMuteButton(stream: MediaStream) {
+        const muteButton = document.getElementById("muteButton") as HTMLButtonElement;
+        const setMuted = (muted: boolean) => {
+            stream.getAudioTracks().forEach(track => track.enabled = !muted);
+            muteButton.innerText = muted ? "Unmute microphone" : "Mute microphone";
+            muteButton.classList.toggle("muted", muted);
+            UIManager.appUI.localVisualization.style.opacity = muted ? "0.3" : "1";
+        };
+        muteButton.addEventListener("click", () => setMuted(stream.getAudioTracks()[0]?.enabled ?? false));
+        muteButton.style.display = "block";
     }
 
     /**
