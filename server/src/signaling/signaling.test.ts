@@ -126,6 +126,22 @@ test("room list shows only rooms without a password", async () => {
     assert.ok(!ids.includes("room1"));
 });
 
+test("room names ignore case and keep the first spelling", async () => {
+    const [first, second, watcher] = await Promise.all([connect(), connect(), connect()]);
+    assert.equal(await join(first, {roomId: "Castle", name: "a", password: ""}), "ok");
+    const joined = next(second, "roomConnected");
+    const peerJoined = next(first, "PeerJoined");
+    second.emit("join", {roomId: "CASTLE", name: "b", password: ""});
+    const confirmation = await joined;
+    assert.equal(confirmation.roomID, "Castle");
+    assert.equal(confirmation.memberCount, 2);
+    assert.equal((await peerJoined).username, "b");
+    const list = next(watcher, "listRooms");
+    watcher.emit("listRooms");
+    const castles = (await list).roomsList.filter((r: { roomID: string }) => r.roomID.toLowerCase() === "castle");
+    assert.deepEqual(castles, [{roomID: "Castle", numberOfUsers: 2}]);
+});
+
 test("rooms are capped at MAX_ROOM_SIZE", async () => {
     const members = await Promise.all([1, 2, 3, 4].map(() => connect()));
     const results = [];

@@ -252,6 +252,8 @@ body[data-state="reconnecting"] .join,
 body[data-state="left"] .join { display: none; }
 body:not([data-state="idle"]):not([data-state="left"]) .pre-join { display: none; }
 body[data-state="left"] .left-room { display: flex; }
+#cancelJoinButton { display: none; }
+body[data-state="joining"] #cancelJoinButton { display: block; }
 
 /* ---------- open rooms ---------- */
 

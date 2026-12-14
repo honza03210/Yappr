@@ -12,7 +12,8 @@ import {getUrlParam} from "./configs/url-params";
 UIManager.Initialize();
 
 // the token is (re)sent to the game every time the positions websocket (re)connects
-const clientPositions = new ClientPositions(getUrlParam("websocket_address") ?? "ws://localhost:4242", getUrlParam("user_token"));
+const gameAddress = getUrlParam("websocket_address");
+const clientPositions = new ClientPositions(gameAddress ?? "ws://localhost:4242", getUrlParam("user_token"), gameAddress === null);
 clientPositions.onLinkChange = linked => UIManager.setGameLinked(linked);
 
 const signaling = new Signaling(io(ServerConfig.url, {

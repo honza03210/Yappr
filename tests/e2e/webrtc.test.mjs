@@ -197,6 +197,12 @@ test("retrying after a wrong password sends a single join", async () => {
     bob.on("console", m => m.type() === "error" && errors.push(m.text()));
     await bob.waitForFunction(() => /password/i.test(document.getElementById("errorMsg").innerText), {timeout: 10000});
     assert.equal(await bob.$eval("#password", e => e.getAttribute("aria-invalid")), "true");
+    // a refused join is visible from a background tab and nothing still claims "Joining…"
+    assert.match(await bob.title(), /^Can't join e2e-retry/);
+    const strip = await bob.$eval("#statusLine", e => e.innerText);
+    assert.match(strip, /Couldn't join/);
+    assert.doesNotMatch(strip, /Joining/);
+    assert.equal(await bob.$eval("#channelName", e => e.textContent), "e2e-retry");
     await bob.$eval("#password", e => e.value = "pw");
     await bob.click("#joinRoomButton");
     await waitConnected(bob);
@@ -206,4 +212,32 @@ test("retrying after a wrong password sends a single join", async () => {
     assert.equal(await bob.$eval("#joinRoomButton", e => e.offsetParent), null, "join form hidden in the room");
     await alice.close();
     await bob.close();
+});
+
+test("room names ignore case; the room keeps its first spelling", async () => {
+    const alice = await openPeer(browser, {...room("Case"), password: "", username: "alice"});
+    await sleep(500);
+    const bob = await openPeer(browser, {...room("case"), room_id: "E2E-CASE", password: "", username: "bob"});
+    await waitConnected(bob);
+    await bob.waitForFunction(() => document.getElementById("channelName").textContent === "e2e-Case", {timeout: 5000});
+    await alice.close();
+    await bob.close();
+});
+
+test("a join can be cancelled while waiting for the microphone", async () => {
+    // a microphone prompt nobody answers
+    const page = await openPeer(browser, {...room("cancel"), username: "carol"}, {
+        join: false,
+        instrument: () => {
+            navigator.mediaDevices.getUserMedia = () => new Promise(() => {});
+        },
+    });
+    await page.bringToFront();
+    await page.click("#joinRoomButton");
+    await page.waitForFunction(() => document.body.dataset.state === "joining");
+    await page.click("#cancelJoinButton");
+    await page.waitForFunction(() => document.body.dataset.state === "idle");
+    assert.equal(await page.title(), "Yappr");
+    assert.equal(await page.$eval("#joinRoomButton", e => e.disabled), false);
+    await page.close();
 });

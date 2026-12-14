@@ -37,6 +37,9 @@ export function finiteOrZero(value: string | undefined): number {
 
 const RECONNECT_MIN_DELAY_MS = 1000;
 const RECONNECT_MAX_DELAY_MS = 10000;
+// with no game address given, a game may never come: knock rarely (every failed try is a console error)
+const PATIENT_MIN_DELAY_MS = 5000;
+const PATIENT_MAX_DELAY_MS = 60000;
 
 /**
  * Connects to specified websocket (or window), binds onopen, onmessage, onclose, onerror
@@ -56,11 +59,19 @@ export class ClientPositions extends Position {
     /** called when positions start or stop arriving from the game */
     onLinkChange: (linked: boolean) => void = () => {};
     private readonly token: string | null;
-    private reconnectDelay = RECONNECT_MIN_DELAY_MS;
+    private readonly minDelay: number;
+    private readonly maxDelay: number;
+    private reconnectDelay: number;
 
-    constructor(communicator: string | Window, token: string | null = null) {
+    /**
+     * @param patient retry slowly: used when the page wasn't given a game address and only guesses the default
+     */
+    constructor(communicator: string | Window, token: string | null = null, patient = false) {
         super();
         this.token = token;
+        this.minDelay = patient ? PATIENT_MIN_DELAY_MS : RECONNECT_MIN_DELAY_MS;
+        this.maxDelay = patient ? PATIENT_MAX_DELAY_MS : RECONNECT_MAX_DELAY_MS;
+        this.reconnectDelay = this.minDelay;
         if (typeof communicator === "string") {
             this.address = communicator;
             this.connect();
@@ -113,7 +124,7 @@ export class ClientPositions extends Position {
     BindWebSocketMessages(communicator: WebSocket | Window) {
         communicator.addEventListener("open", () => {
             console.log("Positions Connection opened");
-            this.reconnectDelay = RECONNECT_MIN_DELAY_MS;
+            this.reconnectDelay = this.minDelay;
             // the game needs the token on every (re)connection to know which player this is
             if (this.token !== null) this.Send(JSON.stringify({token: this.token}));
         });
@@ -182,7 +193,7 @@ export class ClientPositions extends Position {
             }
             this.communicator = null;
             setTimeout(() => this.connect(), this.reconnectDelay);
-            this.reconnectDelay = Math.min(this.reconnectDelay * 2, RECONNECT_MAX_DELAY_MS);
+            this.reconnectDelay = Math.min(this.reconnectDelay * 2, this.maxDelay);
         });
     }
 }
