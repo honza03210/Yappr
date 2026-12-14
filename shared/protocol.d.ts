@@ -45,13 +45,13 @@ export interface ClientToServerEvents {
     offer: (payload: { dest: string, sdp: SessionDescription }) => void;
     answer: (payload: { dest: string, sdp: SessionDescription }) => void;
     candidate: (payload: { dest: string, candidate: IceCandidate }) => void;
-    answerAck: (payload: { dest: string }) => void;
 }
 
 /** Events the server sends */
 export interface ServerToClientEvents {
     /** sent on every (re)connection */
     connected: () => void;
+    /** the open rooms: once on connecting, on request, and whenever they change while not in a room */
     listRooms: (payload: { roomsList: RoomSummary[] }) => void;
     roomConnected: (payload: { selfID: string, roomID: string, memberCount: number }) => void;
     /** a join or another request was refused */
@@ -59,9 +59,7 @@ export interface ServerToClientEvents {
     userCredentials: (payload: { selfID: string, credentials: IceServer[] }) => void;
     PeerJoined: (payload: { id: string, username: string, pfpUrl: string }) => void;
     userDisconnected: (payload: { id: string }) => void;
-    listUsers: (payload: { selfID: string, userIDs: string[] }) => void;
     getOffer: (payload: { id: string, sdp: SessionDescription, username: string, pfpUrl: string }) => void;
     getAnswer: (payload: { id: string, sdp: SessionDescription }) => void;
-    getAnswerAck: (payload: { id: string }) => void;
     getCandidate: (payload: { id: string, candidate: { candidate: IceCandidate } }) => void;
 }

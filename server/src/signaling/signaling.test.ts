@@ -142,6 +142,23 @@ test("room names ignore case and keep the first spelling", async () => {
     assert.deepEqual(castles, [{roomID: "Castle", numberOfUsers: 2}]);
 });
 
+test("sockets outside rooms get the open rooms list when it changes, members don't", async () => {
+    const [lobby, member, opener] = await Promise.all([connect(), connect(), connect()]);
+    assert.equal(await join(member, {roomId: "busy-room", name: "m", password: ""}), "ok");
+    let memberUpdates = 0;
+    member.on("listRooms", () => memberUpdates++);
+    const pushed = new Promise<{ roomID: string, numberOfUsers: number }[]>(resolve => {
+        lobby.on("listRooms", ({roomsList}) => {
+            if (roomsList.some((r: { roomID: string }) => r.roomID === "pushed-room")) resolve(roomsList);
+        });
+    });
+    assert.equal(await join(opener, {roomId: "pushed-room", name: "p", password: ""}), "ok");
+    const list = await pushed;
+    assert.deepEqual(list.find(r => r.roomID === "pushed-room"), {roomID: "pushed-room", numberOfUsers: 1});
+    await new Promise(r => setTimeout(r, 400));
+    assert.equal(memberUpdates, 0);
+});
+
 test("rooms are capped at MAX_ROOM_SIZE", async () => {
     const members = await Promise.all([1, 2, 3, 4].map(() => connect()));
     const results = [];

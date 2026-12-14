@@ -103,11 +103,7 @@ export class UIManager {
             }
         });
         socket.on("connect", () => Status.clear("server"));
-        signaling.Send("listRooms");
-        // keep the open rooms fresh while someone is choosing one
-        setInterval(() => {
-            if ((UIManager.state === "idle" || UIManager.state === "left") && !document.hidden) signaling.Send("listRooms");
-        }, 10000);
+        // the server sends the open rooms on connecting and whenever they change
 
         ui.joinForm.addEventListener("submit", event => {
             event.preventDefault();
@@ -491,7 +487,6 @@ export class UIManager {
         Status.clear("connection");
         Status.clear("event");
         UIManager.setState("left");
-        signaling.Send("listRooms");
         (document.getElementById("rejoinButton") as HTMLButtonElement).focus();
     }
 

@@ -62,13 +62,6 @@ const eventHandlers: Handlers = {
         }
     },
 
-    listUsers: () => {
-        // periodic list of the room's members - not needed, failed connections recover with ICE restarts
-    },
-
-    getAnswerAck: () => {
-        // not used by this client
-    },
 
     getOffer: async (signaling, data) => {
         await signaling.credentialsReady;

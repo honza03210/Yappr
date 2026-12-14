@@ -1,4 +1,4 @@
-import type {YapprSocket as Socket} from "./types.js";
+import type {RoomSummary, YapprSocket as Socket} from "./types.js";
 
 export type RoomMember = { username: string, pfpUrl: string };
 
@@ -27,6 +27,16 @@ export class RoomState {
 
     /** socketID -> roomID for sockets that are currently in a room */
     socketRooms = new Map<string, string>();
+
+    /** called whenever a room opens, closes or changes size - the open rooms list must be re-sent */
+    onRoomsChanged: () => void = () => {};
+
+    /** The rooms anyone may see: open ones (no password) with people in them */
+    listedRooms(): RoomSummary[] {
+        return [...this.rooms.values()]
+            .filter(room => room.listed && room.members.size > 0)
+            .map(room => ({roomID: room.name, numberOfUsers: room.members.size}));
+    }
 
     roomOf(socket: Socket): Room | undefined {
         const roomId = this.socketRooms.get(socket.id);
@@ -59,6 +69,7 @@ export class RoomState {
         room.members.delete(socket.id);
         console.log(`[${roomId}]: ${socket.id} left`);
 
+        this.onRoomsChanged();
         if (room.members.size === 0) {
             this.deleteRoomIfEmpty(roomId);
             return;
