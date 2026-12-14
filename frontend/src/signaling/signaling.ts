@@ -34,7 +34,7 @@ export class Signaling {
     private resolveCredentials!: () => void;
 
 
-    constructor(communicator: Socket | MessagePort) {
+    constructor(communicator: Socket) {
         this.transport = new SignalingTransport(communicator);
         this.IceServers = [];
         this.peerStats = {};

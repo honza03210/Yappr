@@ -10,6 +10,9 @@ The game generates azn url that passes the important parameters to the browser.
 
 Parameters can be put either after ```#``` (recommended) or after ```?```. Everything after ```#``` stays in the browser - it is never sent to the server, proxies or tunnels, so the password and token don't end up in any request log. The old ```?...&password-INSECURE=...``` form still works.
 
+- ```autojoin``` initializes the microphone and joins the room right away. Browsers keep sound off until the user interacts with the page, so the page then asks for one click.
+- ```stats``` (optional) collects connection statistics (packet loss, jitter, RTT) and shows a button to download them as JSON.
+
 #### Rooms and passwords
 - The first player to join a room sets its password; everyone after has to use the same one. Whoever claims a room name first owns it until the room empties, so game integrations should generate hard-to-guess room IDs (e.g. a random suffix) rather than predictable names.
 - Rooms with a password are private and not shown in the room list. Rooms without a password are listed publicly.

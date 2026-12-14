@@ -9,6 +9,8 @@ import {BindStreamAnimation} from "./visualization";
 import * as jdenticon from "jdenticon";
 import {getUrlParam} from "../configs/url-params";
 
+export const RECONNECTING_MESSAGE = "Lost connection to the server, reconnecting...";
+
 /**
  * Class that takes care of all the frontend UI update logic and state
  */
@@ -17,6 +19,8 @@ export class UIManager {
     static inRoom: boolean = false;
     static buttonsBound = false;
     static pfpUrl: string = "";
+    static collectStats: boolean = getUrlParam("stats") !== null;
+    static autoJoin: boolean = false;
 
     static Initialize() {
         UIManager.appUI = {
@@ -98,16 +102,20 @@ export class UIManager {
         let signaling: Signaling = new Signaling(comm);
         comm.on("disconnect", () => {
             if (signaling.joinPayload) {
-                UIManager.appUI.errorMsgLabel.innerText = "Lost connection to the server, reconnecting...";
+                UIManager.appUI.errorMsgLabel.innerText = RECONNECTING_MESSAGE;
             }
         });
         signaling.Send({type: "listRooms", payload: {}});
         signaling.BindEvents({}, peerConnections, {}, positionsSocket);
 
-        let downloadStatsButton = document.getElementById("downloadStatsButton") as HTMLButtonElement;
-        downloadStatsButton.addEventListener('click', async e => {
-            DownloadStats(signaling);
-        });
+        // connection statistics are collected only when the page is opened with the "stats" parameter
+        if (UIManager.collectStats) {
+            let downloadStatsButton = document.getElementById("downloadStatsButton") as HTMLButtonElement;
+            downloadStatsButton.addEventListener('click', async e => {
+                DownloadStats(signaling);
+            });
+            downloadStatsButton.style.display = "block";
+        }
 
         let initButton = document.getElementById("initButton") as HTMLButtonElement;
         initButton.addEventListener('click', async e => {
@@ -115,6 +123,9 @@ export class UIManager {
                 await this.initAudio();
                 this.EnableJoinButton(peerConnections, peerPositions, positionsSocket, signaling);
                 initButton.style.display = "none";
+                if (UIManager.autoJoin) {
+                    (document.getElementById("joinRoomButton") as HTMLButtonElement).click();
+                }
             } catch (err) {
                 this.appUI.errorMsgLabel.innerText = `init failed: ${(err as Error)?.message ?? err}`;
             }
@@ -129,6 +140,7 @@ export class UIManager {
      */
     static async initAudio() {
         this.appUI.audioCtx = new AudioContext();
+        this.ensureAudioRunning(this.appUI.audioCtx);
         // voice processing is on by default - without it, anyone on speakers echoes everyone else back.
         // Headphone users can turn it off for more natural, stereo sound.
         const processing = (document.getElementById("voiceProcessing") as HTMLInputElement | null)?.checked ?? true;
@@ -148,6 +160,32 @@ export class UIManager {
         this.appUI.localAudioStream = stream;
         (document.getElementById("voiceProcessing")?.parentElement as HTMLElement | null)?.style.setProperty("display", "none");
         this.EnableMuteButton(stream);
+    }
+
+    /**
+     * Browsers keep audio suspended until the user interacts with the page (e.g. when the page joined
+     * automatically) - ask for a click and resume then
+     */
+    static ensureAudioRunning(audioCtx: AudioContext) {
+        if (audioCtx.state !== "suspended") return;
+        const hint = "Click anywhere to enable sound";
+        UIManager.appUI.errorMsgLabel.innerText = hint;
+        const onClick = async (event: MouseEvent) => {
+            // autojoin clicks the buttons programmatically - only a real user click unlocks audio
+            if (!event.isTrusted) return;
+            document.removeEventListener("click", onClick);
+            await audioCtx.resume();
+            if (UIManager.appUI.errorMsgLabel.innerText === hint) UIManager.appUI.errorMsgLabel.innerText = "";
+        };
+        document.addEventListener("click", onClick);
+    }
+
+    /**
+     * Initializes audio and joins the room filled in from the URL without waiting for the user
+     */
+    static AutoJoin() {
+        UIManager.autoJoin = true;
+        (document.getElementById("initButton") as HTMLButtonElement).click();
     }
 
     /**
@@ -203,7 +241,6 @@ export class UIManager {
         if (!this.buttonsBound) {
             joinButton.addEventListener('click', e => {
                 joinButton.style.display = "none";
-                document.getElementById("3DInitButton")!.style.display = "none";
                 RoomJoin(signaling, peerConnections, peerPositions, positionsSocket);
             });
         }

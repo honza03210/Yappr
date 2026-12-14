@@ -136,3 +136,38 @@ test("URL fragment parameters are used and never sent over the network", async (
     assert.ok(sent.length > 2 && !sent.some(s => s.includes("s3cret")));
     await page.close();
 });
+
+test("autojoin joins without clicks; statistics button only with ?stats", async () => {
+    const alice = await openPeer(browser, {...room("auto"), username: "alice"});
+    await sleep(500);
+    const bob = await openPeer(browser, {...room("auto"), username: "bob", autojoin: "true", stats: ""}, {join: false});
+    await waitConnected(alice);
+    await waitConnected(bob);
+    assert.equal(await bob.$eval("#downloadStatsButton", e => getComputedStyle(e).display), "block");
+    assert.equal(await alice.$eval("#downloadStatsButton", e => getComputedStyle(e).display), "none");
+    await alice.close();
+    await bob.close();
+});
+
+test("autojoin without a user gesture asks for a click to enable sound", async () => {
+    // headless Chrome never suspends audio, so simulate a browser that blocks audio until a user gesture
+    const instrument = () => {
+        const Original = window.AudioContext;
+        window.AudioContext = class extends Original {
+            #resumed = false;
+            get state() {
+                return this.#resumed ? super.state : "suspended";
+            }
+            async resume() {
+                this.#resumed = true;
+                window.__resumed = true;
+                return super.resume();
+            }
+        };
+    };
+    const page = await openPeer(browser, {...room("gesture"), username: "solo", autojoin: "1"}, {join: false, instrument});
+    await page.waitForFunction(() => document.getElementById("errorMsg").innerText.includes("Click anywhere"), {timeout: 10000});
+    await page.click("body");
+    await page.waitForFunction(() => window.__resumed && document.getElementById("errorMsg").innerText === "", {timeout: 5000});
+    await page.close();
+});

@@ -158,9 +158,9 @@ export async function InitPeerConnection(signaling: Signaling, id: string, peerC
             pannerInterval = HandleNewReceivedStream(ev.streams[0], remoteAudio, remoteVideo, id, clientPositions, peerPositions, signaling);
         };
 
-        // uncomment the following line to enable statistics gathering
-        // Download Stats button has to be enabled as well
-        // InitStatsInterval(signaling, peerConnection, id);
+        if (UIManager.collectStats) {
+            InitStatsInterval(signaling, peerConnection, id);
+        }
 
     } catch (e) {
         console.error(e);

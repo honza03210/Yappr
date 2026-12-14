@@ -1,5 +1,5 @@
 import type {Signaling} from "./signaling";
-import {UIManager} from "../ui/ui-manager";
+import {RECONNECTING_MESSAGE, UIManager} from "../ui/ui-manager";
 import {HandleUserDisconnect, useQueuedCandidates} from "./handlers";
 import {InitPeerConnection} from "../audio/peer-connection";
 
@@ -11,7 +11,9 @@ type EventHandler = (signaling: Signaling, data: any) => void | Promise<void>;
 const eventHandlers: { [name: string]: EventHandler } = {
     connected: async (signaling) => {
         console.log("Successfully connected to the signaling server");
-        UIManager.appUI.errorMsgLabel.innerText = "";
+        if (UIManager.appUI.errorMsgLabel.innerText === RECONNECTING_MESSAGE) {
+            UIManager.appUI.errorMsgLabel.innerText = "";
+        }
         // reconnected after losing the signaling server: the server gave us a new id and forgot us,
         // so drop the old peer connections and rejoin - the peers reconnect to the new id
         if (signaling.joinPayload) {
@@ -45,10 +47,6 @@ const eventHandlers: { [name: string]: EventHandler } = {
 
     listRooms: (_, data) => {
         UIManager.updateRoomsList(data.roomsList);
-    },
-
-    sharedWorkerMessage: (_, data) => {
-        console.log("SharedWorker says: " + data.message);
     },
 
     getCandidate: (signaling, data) => {

@@ -18,3 +18,9 @@ const peerPositions: { [id: string]: Position } = {};
 
 await UIManager.EnableInitButton(peerConnections, peerPositions, clientPositions);
 UIManager.PrefillFieldsFromUrl();
+
+// "autojoin" (any value except "false"/"0") joins the room right away - used by game integrations and the room list
+const autoJoin = getUrlParam("autojoin");
+if (autoJoin !== null && autoJoin !== "false" && autoJoin !== "0") {
+    UIManager.AutoJoin();
+}
