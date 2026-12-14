@@ -1,39 +1,6 @@
-import {GetMinecraftHeadingVector} from "./converters";
+import {Position, readPosition} from "./position";
 
-/**
- * Base class representing the position object
- *
- */
-export class Position {
-    x: number = 0;
-    y: number = 0;
-    z: number = 0;
-    heading: { x: number, y: number, z: number } = {x: 0, y: 0, z: 0};
-    pitch: number = 90;
-    yaw: number = 0;
-    PositionFormat: string | null = null;
-    RawPositions: string = "";
-}
-
-function getHeadingVector(pitch: number, yaw: number) {
-    const pitchRad = pitch * Math.PI / 180;
-    const yawRad = yaw * Math.PI / 180;
-
-    const x = Math.cos(pitchRad) * Math.sin(yawRad);
-    const y = Math.sin(pitchRad);
-    const z = Math.cos(pitchRad) * Math.cos(yawRad);
-
-    return {x, y, z};
-}
-
-/**
- * Parses a number, anything not finite (NaN, Infinity, garbage) becomes 0 - non-finite values would
- * make the WebAudio panner throw on every update
- */
-export function finiteOrZero(value: string | undefined): number {
-    const n = parseFloat(value ?? "");
-    return Number.isFinite(n) ? n : 0;
-}
+export {Position} from "./position";
 
 const RECONNECT_MIN_DELAY_MS = 1000;
 const RECONNECT_MAX_DELAY_MS = 10000;
@@ -156,26 +123,9 @@ export class ClientPositions extends Position {
                 return;
             }
 
-            this.RawPositions = data.slice(1, data.length).join(";");
             const linked = this.PositionFormat !== null;
-            this.PositionFormat = data[0];
+            readPosition(this, data[0], data.slice(1), true);
             if (!linked) this.onLinkChange(true);
-            const [x, y, z, pitch, yaw] = data.slice(1, 6).map(finiteOrZero);
-            // clamp the pitch and yaw
-            this.pitch = Math.max(Math.min(90, pitch), -90);
-            this.yaw = Math.max(Math.min(360, yaw), -180);
-            this.x = x;
-            this.y = y;
-            // This is a simplification done only for positions for Minecraft
-            // this is not a sustainable way to handle positions, the game integrations
-            // should be the ones handling conversion into WebAudio format
-            if (this.PositionFormat == "mc") {
-                this.z = -z;
-                this.heading = GetMinecraftHeadingVector(this.pitch, this.yaw);
-            } else {
-                this.z = z;
-                this.heading = getHeadingVector(this.pitch, this.yaw);
-            }
         });
 
         if (!(communicator instanceof WebSocket)) return;

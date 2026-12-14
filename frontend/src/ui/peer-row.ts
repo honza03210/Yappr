@@ -1,11 +1,10 @@
 import * as jdenticon from "jdenticon";
 import {getUrlParam} from "../configs/url-params";
+import type {ConnectionState} from "../call/peer";
 
 /** Distance unit of the game's coordinates; integrations whose units aren't metres pass distance_unit (empty hides it) */
 const DISTANCE_UNIT = getUrlParam("distance_unit") ?? "m";
 const SPOKEN_UNIT = DISTANCE_UNIT === "m" ? "metres" : DISTANCE_UNIT;
-
-export type ConnectionState = "connecting" | "live" | "reconnecting" | "failed";
 
 const CONNECTION_TEXT: Record<ConnectionState, string> = {
     connecting: "Connecting…",
@@ -20,7 +19,6 @@ const CONNECTION_TEXT: Record<ConnectionState, string> = {
  */
 export class PeerRow {
     readonly root: HTMLLIElement;
-    readonly audio: HTMLAudioElement;
     readonly muteButton: HTMLButtonElement;
     private readonly stateText: HTMLSpanElement;
     private readonly distText: HTMLSpanElement;
@@ -78,12 +76,7 @@ export class PeerRow {
             `<svg class="icon on" aria-hidden="true"><use href="#i-speaker"/></svg>`
             + `<svg class="icon off" aria-hidden="true"><use href="#i-speaker-off"/></svg>`;
 
-        this.audio = document.createElement("audio");
-        this.audio.id = "remoteAudio-" + id;
-        this.audio.autoplay = true;
-        this.audio.hidden = true;
-
-        li.append(avatar, who, bars, this.distText, this.muteButton, this.audio);
+        li.append(avatar, who, bars, this.distText, this.muteButton);
         this.root = li;
         this.render();
     }

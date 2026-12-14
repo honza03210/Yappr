@@ -1,6 +1,7 @@
-import type {AppUI} from "../interfaces/app-ui";
-import {HandleUserDisconnect, RoomJoin} from "../signaling/handlers";
-import {Signaling} from "../signaling/signaling";
+import type {AppUI} from "./app-ui";
+import type {Session} from "../call/session";
+import type {Peer} from "../call/peer";
+import type {JoinRequest, RoomSummary} from "../../../shared/protocol";
 import {BindStreamAnimation} from "./visualization";
 import {getUrlParam} from "../configs/url-params";
 import {createAvatar, PeerRow} from "./peer-row";
@@ -15,11 +16,6 @@ const SOUND_MESSAGE = "Click anywhere on this page to hear the others. Your brow
  */
 export type PageState = "idle" | "joining" | "in-room" | "reconnecting" | "left";
 
-interface OpenRoom {
-    roomID: string;
-    numberOfUsers: number;
-}
-
 const ROOM_HINT = "Same name as your friends. A new name starts a new room.";
 const GENERATED_NAME = /^user-[a-z0-9]{8}$/;
 /** touch screens have no M key to press */
@@ -29,27 +25,28 @@ let roomHintTimer: ReturnType<typeof setTimeout> | undefined;
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /**
- * Class that takes care of all the frontend UI update logic and state
+ * The page: shows what the session is doing and turns the user's actions into session calls.
+ * It owns no connections or audio, only what is on screen.
  */
 export class UIManager {
     static appUI: AppUI;
-    static signaling: Signaling;
+    static session: Session;
     static state: PageState = "idle";
     static pfpUrl: string = "";
-    static collectStats: boolean = getUrlParam("stats") !== null;
     static muted = false;
     static gameLinked = false;
     static soundLocked = false;
     static roomName = "";
-    static openRooms: OpenRoom[] = [];
+    static openRooms: RoomSummary[] = [];
+    /** the rows of the people in the room, by peer id */
     static readonly peers = new Map<string, PeerRow>();
     private static stopMeter: (() => void) | undefined;
     /** whether the join was started from a control the user is focused on (and focus should follow) */
     private static focusAfterJoin = false;
     /** the last join was refused or failed: the band, tab and strip keep saying so until the next try */
     static joinFailed = false;
-    /** the user cancelled a join that may still be answered by the server */
-    private static joinCancelled = false;
+    /** counts join attempts: one that was cancelled (or replaced) notices it after each wait */
+    private static joinAttempt = 0;
     private static stateBeforeJoin: PageState = "idle";
 
     static Initialize() {
@@ -64,8 +61,6 @@ export class UIManager {
             joinButton: byId("joinRoomButton"),
             muteButton: byId("muteButton"),
             peerContainer: byId("peerContainer"),
-            audioCtx: undefined,
-            localAudioStream: undefined,
         };
         UIManager.pfpUrl = getUrlParam("pfp_url") ?? "";
         UIManager.setMuted(false);
@@ -85,29 +80,42 @@ export class UIManager {
     /**
      * Binds every control on the page
      */
-    static Bind(signaling: Signaling) {
-        UIManager.signaling = signaling;
+    static Bind(session: Session) {
+        UIManager.session = session;
         const ui = UIManager.appUI;
 
-        signaling.transport.communicator.on("disconnect", () => {
-            if (signaling.joinPayload) {
-                UIManager.setState("reconnecting");
-                Status.set("connection", RECONNECTING_MESSAGE, Priority.connection, "problem");
-            }
+        session.on("connectionLost", () => {
+            UIManager.setState("reconnecting");
+            Status.set("connection", RECONNECTING_MESSAGE, Priority.connection, "problem");
         });
+        session.on("rejoining", () => Status.set("connection", "Reconnected to the server, rejoining the room…", Priority.connection, "problem"));
         // the server can't be reached at all (down, offline, blocked): say so instead of waiting silently
-        const socket = signaling.transport.communicator;
-        socket.on("connect_error", () => {
+        session.on("serverUnreachable", () => {
             if (!Status.has("connection")) {
                 Status.set("server", "Can't reach the Yappr server. Retrying…", Priority.connection, "problem");
             }
         });
-        socket.on("connect", () => Status.clear("server"));
-        signaling.Send({type: "listRooms", payload: {}});
-        // keep the open rooms fresh while someone is choosing one
-        setInterval(() => {
-            if ((UIManager.state === "idle" || UIManager.state === "left") && !document.hidden) signaling.Send({type: "listRooms", payload: {}});
-        }, 10000);
+        session.on("serverReachable", () => Status.clear("server"));
+        // the server sends the open rooms on connecting and whenever they change
+        session.on("rooms", rooms => UIManager.updateRoomsList(rooms));
+        session.on("joined", info => UIManager.onJoined(info.memberCount, info.roomName, info.name));
+        session.on("joinRefused", message => UIManager.onServerError(message));
+        session.on("peerAdded", peer => UIManager.addPeer(peer));
+        session.on("peerRemoved", (peer, announce) => UIManager.removePeer(peer, announce));
+
+        const meter = ui.muteButton.querySelector(".meter") as HTMLElement;
+        session.audio.on("started", stream => {
+            UIManager.stopMeter?.();
+            Status.clear("mic");
+            UIManager.stopMeter = BindStreamAnimation(stream, session.audio.context, meter);
+        });
+        session.audio.on("stopped", () => {
+            UIManager.stopMeter?.();
+            UIManager.stopMeter = undefined;
+            Status.clear("mic");
+        });
+        // the microphone was unplugged or taken by the system
+        session.audio.on("ended", () => Status.set("mic", "Your microphone stopped. Plug it back in, then leave and rejoin.", Priority.connection, "problem"));
 
         ui.joinForm.addEventListener("submit", event => {
             event.preventDefault();
@@ -146,7 +154,7 @@ export class UIManager {
         (document.getElementById("otherRoomButton") as HTMLButtonElement).addEventListener("click", () => {
             UIManager.clearJoinFailure();
             UIManager.setState("idle");
-            signaling.Send({type: "listRooms", payload: {}});
+            session.requestRooms();
             ui.roomIDInput.focus();
             ui.roomIDInput.select();
         });
@@ -155,9 +163,9 @@ export class UIManager {
             button.addEventListener("click", () => void UIManager.copyInvite()));
 
         // connection statistics are collected only when the page is opened with the "stats" parameter
-        if (UIManager.collectStats) {
+        if (session.collectStats) {
             const downloadStatsButton = document.getElementById("downloadStatsButton") as HTMLButtonElement;
-            downloadStatsButton.addEventListener("click", () => DownloadStats(signaling));
+            downloadStatsButton.addEventListener("click", () => DownloadStats(session));
             downloadStatsButton.classList.remove("hidden");
             downloadStatsButton.style.display = "block";
         }
@@ -231,7 +239,8 @@ export class UIManager {
         if (UIManager.state === "joining" || UIManager.state === "in-room" || UIManager.state === "reconnecting") return;
         const previous = UIManager.state;
         UIManager.stateBeforeJoin = previous;
-        UIManager.joinCancelled = false;
+        const attempt = ++UIManager.joinAttempt;
+        const cancelled = () => attempt !== UIManager.joinAttempt;
         UIManager.focusAfterJoin = !!document.activeElement?.closest("#joinForm, .left-room, .rooms");
         ui.roomIDInput.value = ui.roomIDInput.value.trim();
         if (!ui.roomIDInput.value) {
@@ -244,26 +253,40 @@ export class UIManager {
         UIManager.setState("joining");
         Status.set("connection", `Joining ${UIManager.roomName}…`, Priority.connection);
         try {
-            if (!ui.localAudioStream) await UIManager.initAudio();
+            if (!UIManager.session.audio.stream) await UIManager.initAudio();
         } catch (err) {
-            if (UIManager.joinCancelled) return;
+            if (cancelled()) return;
             Status.clear("connection");
             UIManager.failJoin(microphoneErrorText(err));
             return;
         }
         // cancelled while the browser was asking for the microphone
-        if (UIManager.joinCancelled) {
-            UIManager.releaseMicrophone();
+        if (cancelled()) {
+            UIManager.session.audio.stop();
             return;
         }
-        RoomJoin(UIManager.signaling);
+        // a cancelled join may still be in progress on the server
+        await UIManager.session.whenJoinsAnswered();
+        if (cancelled()) return;
+        UIManager.session.join(UIManager.joinRequest());
+    }
+
+    /** The join request from the form; nobody typed a name: one is made up for this join only */
+    private static joinRequest(): JoinRequest {
+        const ui = UIManager.appUI;
+        return {
+            roomId: ui.roomIDInput.value,
+            name: ui.nameInput.value.trim() || `user-${Math.random().toString(36).substring(2, 10)}`,
+            password: ui.passwordInput.value,
+            pfpUrl: UIManager.pfpUrl,
+        };
     }
 
     /** Stops waiting for the microphone or the server and goes back to where the join started */
     static cancelJoin() {
         if (UIManager.state !== "joining") return;
-        UIManager.joinCancelled = true;
-        UIManager.signaling.joinPayload = null;
+        UIManager.joinAttempt++;
+        UIManager.session.cancelJoin();
         Status.clear("connection");
         const back = UIManager.stateBeforeJoin === "left" ? "left" : "idle";
         UIManager.setState(back);
@@ -295,40 +318,17 @@ export class UIManager {
     }
 
     /**
-     * Initializes the user audio and the mic key meter
+     * Starts the microphone; its meter follows from the "started" event
      */
     static async initAudio() {
+        const audio = UIManager.session.audio;
         // created before awaiting the microphone, while the click that started the join still counts as a gesture
-        const audioCtx = UIManager.appUI.audioCtx ?? new AudioContext();
-        UIManager.appUI.audioCtx = audioCtx;
+        const audioCtx = audio.context;
         const processing = (document.getElementById("voiceProcessing") as HTMLInputElement).checked;
         (document.getElementById("voiceProcessingLive") as HTMLInputElement).checked = processing;
-        UIManager.useStream(await getMicrophone(processing));
+        await audio.start(processing);
         // only now is there anything to hear; a refused microphone must not leave a "click to hear" behind
         UIManager.ensureAudioRunning(audioCtx);
-    }
-
-    private static useStream(stream: MediaStream) {
-        UIManager.stopMeter?.();
-        UIManager.appUI.localAudioStream = stream;
-        Status.clear("mic");
-        // the microphone was unplugged or taken by the system
-        stream.getAudioTracks().forEach(track => track.addEventListener("ended", () => {
-            if (UIManager.appUI.localAudioStream !== stream) return;
-            Status.set("mic", "Your microphone stopped. Plug it back in, then leave and rejoin.", Priority.connection, "problem");
-        }));
-        stream.getAudioTracks().forEach(track => track.enabled = !UIManager.muted);
-        const meter = UIManager.appUI.muteButton.querySelector(".meter") as HTMLElement;
-        UIManager.stopMeter = BindStreamAnimation(stream, UIManager.appUI.audioCtx!, meter);
-    }
-
-    private static releaseMicrophone() {
-        UIManager.stopMeter?.();
-        UIManager.stopMeter = undefined;
-        const stream = UIManager.appUI.localAudioStream;
-        UIManager.appUI.localAudioStream = undefined;
-        stream?.getTracks().forEach(track => track.stop());
-        Status.clear("mic");
     }
 
     /**
@@ -361,7 +361,7 @@ export class UIManager {
      */
     static setMuted(muted: boolean) {
         UIManager.muted = muted;
-        UIManager.appUI.localAudioStream?.getAudioTracks().forEach(track => track.enabled = !muted);
+        UIManager.session?.setMuted(muted);
         const button = UIManager.appUI.muteButton;
         button.setAttribute("aria-pressed", String(muted));
         button.querySelector(".mic-label")!.textContent = muted ? "Muted" : "Mic on";
@@ -376,40 +376,24 @@ export class UIManager {
      * track and swaps it into every connection
      */
     static async setVoiceProcessing(on: boolean) {
-        if (!UIManager.appUI.localAudioStream) return;
+        if (!UIManager.session.audio.stream) return;
         (document.getElementById("voiceProcessing") as HTMLInputElement).checked = on;
-        let stream: MediaStream;
         try {
-            stream = await getMicrophone(on);
+            await UIManager.session.setVoiceProcessing(on);
         } catch (err) {
             Status.flash(microphoneErrorText(err));
             return;
         }
-        const track = stream.getAudioTracks()[0];
-        const old = UIManager.appUI.localAudioStream;
-        UIManager.useStream(stream);
-        for (const pc of Object.values(UIManager.signaling.peerConnections)) {
-            const sender = pc.getSenders().find(s => s.track?.kind === "audio");
-            await sender?.replaceTrack(track);
-        }
-        old.getTracks().forEach(t => t.stop());
         Status.flash(on ? "Echo cancellation on." : "Echo cancellation off. Use headphones so others don't hear an echo.");
     }
 
     /** The server confirmed the join */
-    static onJoined(memberCount: number, roomName?: string) {
-        // the user cancelled while the server was still letting them in: leave again right away
-        if (UIManager.state !== "joining" && UIManager.state !== "reconnecting") {
-            UIManager.joinCancelled = false;
-            UIManager.signaling.Send({type: "roomLeave"});
-            return;
-        }
+    static onJoined(memberCount: number, roomName: string, name: string) {
         // the server ignores case in room names and answers with the room's own spelling
         if (roomName) UIManager.roomName = roomName;
         const wasReconnecting = UIManager.state === "reconnecting";
         Status.clear("connection");
         UIManager.showFormError("");
-        const name = UIManager.signaling.joinPayload?.name ?? UIManager.appUI.nameInput.value;
         const generated = GENERATED_NAME.test(name);
         if (!generated) storeName(name);
         document.getElementById("selfName")!.textContent = name;
@@ -439,12 +423,6 @@ export class UIManager {
             Status.flash(message);
             return;
         }
-        // the answer to a join the user already cancelled
-        if (UIManager.joinCancelled && UIManager.state !== "joining") {
-            UIManager.joinCancelled = false;
-            return;
-        }
-        if (UIManager.state === "reconnecting") UIManager.dropAllPeers();
         // whatever the refusal, "Joining…" is over
         Status.clear("connection");
         if (message === "Invalid password") {
@@ -483,38 +461,34 @@ export class UIManager {
      * Leaves the room in place: closes every connection and releases the microphone
      */
     static Leave() {
-        const signaling = UIManager.signaling;
-        signaling.joinPayload = null;
-        signaling.Send({type: "roomLeave"});
-        UIManager.dropAllPeers();
-        UIManager.releaseMicrophone();
+        UIManager.session.leave();
         Status.clear("connection");
         Status.clear("event");
         UIManager.setState("left");
-        signaling.Send({type: "listRooms", payload: {}});
         (document.getElementById("rejoinButton") as HTMLButtonElement).focus();
     }
 
-    private static dropAllPeers() {
-        for (const id of Object.keys(UIManager.signaling.peerConnections)) {
-            HandleUserDisconnect(UIManager.signaling, id, false);
-        }
-    }
-
     /** A connection to someone started: their row appears right away, in a connecting state */
-    static addPeer(row: PeerRow) {
-        UIManager.peers.set(row.id, row);
+    private static addPeer(peer: Peer) {
+        const row = new PeerRow(peer.id, peer.username, peer.pfpUrl);
+        peer.on("connection", state => row.setConnection(state));
+        peer.on("speaking", speaking => row.setSpeaking(speaking));
+        peer.on("proximity", (distance, loudness) => row.setProximity(distance, loudness));
+        row.muteButton.addEventListener("click", () => {
+            peer.setMuted(!peer.muted);
+            row.setMuted(peer.muted);
+        });
+        UIManager.peers.set(peer.id, row);
         row.setSoundOff(UIManager.soundLocked);
         UIManager.appUI.peerContainer.append(row.root);
-        if (UIManager.state === "in-room") Status.flash(`${row.username} joined.`);
+        if (UIManager.state === "in-room") Status.flash(`${peer.username} joined.`);
         UIManager.refreshChrome();
     }
 
-    static removePeer(id: string, announce: boolean) {
-        const row = UIManager.peers.get(id);
-        UIManager.peers.delete(id);
-        document.getElementById("peerContainer-" + id)?.remove();
-        if (row && announce && UIManager.state === "in-room") Status.flash(`${row.username} left.`);
+    private static removePeer(peer: Peer, announce: boolean) {
+        UIManager.peers.get(peer.id)?.root.remove();
+        UIManager.peers.delete(peer.id);
+        if (announce && UIManager.state === "in-room") Status.flash(`${peer.username} left.`);
         UIManager.refreshChrome();
     }
 
@@ -563,7 +537,7 @@ export class UIManager {
     /**
      * Updates the list of open rooms
      */
-    static updateRoomsList(roomsList: OpenRoom[]) {
+    static updateRoomsList(roomsList: RoomSummary[]) {
         UIManager.openRooms = roomsList;
         const list = document.getElementById("rooms-list")!;
         // rows are updated in place, so a focused or hovered row stays put across refreshes
@@ -710,22 +684,6 @@ function baseMessage(state: PageState, room: string, gameLinked: boolean): strin
     }
 }
 
-function getMicrophone(processing: boolean) {
-    // voice processing is on by default - without it, anyone on speakers echoes everyone else back.
-    // Headphone users can turn it off for more natural, stereo sound.
-    return navigator.mediaDevices.getUserMedia({
-        audio: {
-            echoCancellation: processing,
-            noiseSuppression: processing,
-            autoGainControl: processing,
-            // echo cancellation works on mono audio
-            channelCount: processing ? 1 : 2,
-            sampleRate: 48000,
-            sampleSize: 16,
-        }
-    });
-}
-
 function microphoneErrorText(err: unknown): string {
     const name = (err as Error)?.name;
     switch (name) {
@@ -746,8 +704,8 @@ function microphoneErrorText(err: unknown): string {
 /**
  * Downloads all the stats collected in signaling
  */
-function DownloadStats(signaling: Signaling) {
-    const jsonString = JSON.stringify(signaling.peerStats, null, 2);
+function DownloadStats(session: Session) {
+    const jsonString = JSON.stringify(session.stats(), null, 2);
     const blob = new Blob([jsonString], {type: "application/json"});
     const url = URL.createObjectURL(blob);
 
@@ -759,13 +717,4 @@ function DownloadStats(signaling: Signaling) {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-}
-
-/**
- * Creates and shows the row of a newly connecting peer
- */
-export function CreatePeerUI(id: string, pfpUrl: string, username: string): PeerRow {
-    const row = new PeerRow(id, username, pfpUrl);
-    UIManager.addPeer(row);
-    return row;
 }

@@ -22,9 +22,10 @@ function isObject(value: unknown): value is Record<string, unknown> {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export type JoinPayload = { roomId: string, name: string, password: string, pfpUrl: string };
+import type {IceCandidate, JoinRequest, SessionDescription} from "./types.js";
 
-export function parseJoin(data: unknown): JoinPayload | null {
+
+export function parseJoin(data: unknown): JoinRequest | null {
     if (!isObject(data)) return null;
     const {roomId, name, password, pfpUrl} = data;
     if (!isBoundedString(roomId, LIMITS.roomIdLength, 1)) return null;
@@ -33,10 +34,10 @@ export function parseJoin(data: unknown): JoinPayload | null {
     if (!isBoundedString(password ?? "", LIMITS.passwordLength)) return null;
     // the profile picture is optional and dropped when invalid rather than rejecting the join
     const pfp = isBoundedString(pfpUrl, LIMITS.pfpUrlLength) && /^https?:\/\//i.test(pfpUrl) ? pfpUrl : "";
-    return {roomId, name, password: (password as string | undefined) ?? "", pfpUrl: pfp};
+    // the join id is only echoed back: anything but a small whole number is ignored
+    const joinId = Number.isSafeInteger(data.joinId) && (data.joinId as number) >= 0 ? data.joinId as number : undefined;
+    return {roomId, name, password: (password as string | undefined) ?? "", pfpUrl: pfp, joinId};
 }
-
-export type SessionDescription = { type: "offer" | "answer", sdp: string };
 
 export function parseSessionDescription(value: unknown, expectedType: "offer" | "answer"): SessionDescription | null {
     if (!isObject(value)) return null;
@@ -44,8 +45,6 @@ export function parseSessionDescription(value: unknown, expectedType: "offer" | 
     if (!isBoundedString(value.sdp, LIMITS.sdpLength, 1)) return null;
     return {type: expectedType, sdp: value.sdp};
 }
-
-export type IceCandidate = { candidate: string, sdpMid: string | null, sdpMLineIndex: number | null, usernameFragment?: string | null };
 
 export function parseCandidate(value: unknown): IceCandidate | null {
     if (!isObject(value)) return null;

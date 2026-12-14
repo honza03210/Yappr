@@ -1,15 +1,16 @@
 import type {Server as HttpServer} from "http";
 import {Server} from "socket.io";
+import type {YapprServer} from "./types.js";
 import {allowedOrigins, isOriginAllowed} from "../allowed-origins.js";
 import {RoomState} from "./state.js";
 import {
     handleAnswer,
-    handleAnswerAck,
     handleCandidate,
     handleJoin,
     handleOffer,
     handleRoomLeave,
     listRooms,
+    LOBBY,
 } from "./handlers.js";
 import {KeyedRateLimiter, TokenBucket} from "./rate-limit.js";
 import {clientIp} from "./client-ip.js";
@@ -27,7 +28,7 @@ const MAX_DROPPED_EVENTS = 200;
  * Binds all the needed events for basic signaling.
  */
 export function signaling(server: HttpServer) {
-    const io = new Server(server, {
+    const io: YapprServer = new Server(server, {
         cors: {
             origin: allowedOrigins,
             methods: ["GET", "POST"],
@@ -60,6 +61,14 @@ export function signaling(server: HttpServer) {
     });
 
     const state = new RoomState();
+    // changes come in bursts (a room filling up): send the lobby one list per burst
+    let lobbyUpdate: ReturnType<typeof setTimeout> | undefined;
+    state.onRoomsChanged = () => {
+        lobbyUpdate ??= setTimeout(() => {
+            lobbyUpdate = undefined;
+            io.to(LOBBY).emit("listRooms", {roomsList: state.listedRooms()});
+        }, 200);
+    };
 
     io.on("connection", socket => {
         const bucket = new TokenBucket(EVENT_BURST, EVENTS_PER_SECOND);
@@ -74,12 +83,12 @@ export function signaling(server: HttpServer) {
         });
 
         socket.emit("connected");
-        listRooms(state, socket, true);
-        socket.on("listRooms", () => listRooms(state, socket, false));
+        void socket.join(LOBBY);
+        listRooms(state, socket);
+        socket.on("listRooms", () => listRooms(state, socket));
 
         socket.on("join", data => handleJoin(state, socket, data));
         socket.on("offer", payload => handleOffer(state, io, socket, payload));
-        socket.on("answerAck", payload => handleAnswerAck(state, io, socket, payload));
         socket.on("answer", payload => handleAnswer(state, io, socket, payload));
         socket.on("candidate", payload => handleCandidate(state, io, socket, payload));
         socket.on("roomLeave", () => handleRoomLeave(state, socket));

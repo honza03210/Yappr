@@ -1,4 +1,4 @@
-import type {Server, Socket} from "socket.io";
+import type {YapprServer as Server, YapprSocket as Socket} from "./types.js";
 import argon2id from "argon2";
 import {type Room, roomKey, RoomState} from "./state.js";
 import {sendUserCredentials} from "./credentials.js";
@@ -18,50 +18,34 @@ const maxRoomSize = () => Number(process.env.MAX_ROOM_SIZE) || 16;
 const joinLimiter = new KeyedRateLimiter(10, 1 / 3);
 
 
-/**
- * Emits the current room list to a single socket. With repeat=true, schedules itself to keep
- * the client's room listing fresh while connected.
- */
-export function listRooms(state: RoomState, socket: Socket, repeat: boolean): void {
-    if (!socket.connected) return;
-    socket.emit("listRooms", {
-        roomsList: [...state.rooms.entries()]
-            .filter(([, room]) => room.listed && room.members.size > 0)
-            .map(([, room]) => ({roomID: room.name, numberOfUsers: room.members.size}))
-    });
-    if (repeat) {
-        setTimeout(() => listRooms(state, socket, true), 5000);
-    }
-}
+/** Sockets that aren't in a room: they get the open rooms list whenever it changes */
+export const LOBBY = "lobby";
 
-/**
- * Emits userIDs of others connected to a room to the given socket. Loops while the user is in that room.
- */
-export function listUserIDs(state: RoomState, socket: Socket, roomID: string): void {
-    const room = state.rooms.get(roomID);
-    if (!room || !socket.connected || state.socketRooms.get(socket.id) !== roomID) return;
-    socket.emit("listUsers", {selfID: socket.id, userIDs: [...room.members.keys()]});
-    setTimeout(() => listUserIDs(state, socket, roomID), 10000);
+/** Sends the current open rooms list to one socket */
+export function listRooms(state: RoomState, socket: Socket): void {
+    socket.emit("listRooms", {roomsList: state.listedRooms()});
 }
 
 export async function handleJoin(state: RoomState, socket: Socket, data: unknown): Promise<void> {
+    const join = parseJoin(data);
+    const refuse = (message: string) => socket.emit("joinRefused", {message, joinId: join?.joinId});
     if (socket.data.joining || state.socketRooms.has(socket.id)) {
-        socket.emit("error", {message: "You are already connected to a room"});
+        refuse("You are already connected to a room");
         return;
     }
-    const join = parseJoin(data);
     if (!join) {
-        socket.emit("error", {message: "Invalid join request"});
+        refuse("Invalid join request");
         return;
     }
     if (!joinLimiter.tryTake(clientIp(socket))) {
-        socket.emit("error", {message: "Too many join attempts, wait a moment"});
+        refuse("Too many join attempts, wait a moment");
         return;
     }
 
     const {name, password, pfpUrl} = join;
     const roomId = roomKey(join.roomId);
     socket.data.joining = true;
+    socket.data.leaveRequested = false;
     let room: Room | undefined;
     try {
         room = state.rooms.get(roomId);
@@ -79,37 +63,42 @@ export async function handleJoin(state: RoomState, socket: Socket, data: unknown
                 if (valid === null) {
                     hash = null;
                 } else if (!valid) {
-                    socket.emit("error", {message: "Invalid password"});
+                    refuse("Invalid password");
                     return;
                 }
             }
         }
         if (hash === null) {
-            socket.emit("error", {message: "Server is busy, try again in a moment"});
+            refuse("Server is busy, try again in a moment");
             return;
         }
         // state may have changed while hashing
         if (!socket.connected) return;
+        if (socket.data.leaveRequested) {
+            refuse("Join cancelled");
+            return;
+        }
         if (state.rooms.get(roomId) !== room) {
-            socket.emit("error", {message: "Room was closed, try again"});
+            refuse("Room was closed, try again");
             return;
         }
         if (room.members.size >= maxRoomSize()) {
-            socket.emit("error", {message: `Room is full (max ${maxRoomSize()} people)`});
+            refuse(`Room is full (max ${maxRoomSize()} people)`);
             return;
         }
 
         room.members.set(socket.id, {username: name, pfpUrl});
         state.socketRooms.set(socket.id, roomId);
+        await socket.leave(LOBBY);
         await socket.join(roomId);
+        state.onRoomsChanged();
 
         socket.broadcast.to(roomId).emit("PeerJoined", {id: socket.id, username: name, pfpUrl});
-        socket.emit("roomConnected", {selfID: socket.id, roomID: room.name, memberCount: room.members.size});
+        socket.emit("roomConnected", {selfID: socket.id, roomID: room.name, memberCount: room.members.size, joinId: join.joinId});
         await sendUserCredentials(socket, name);
-        setTimeout(() => listUserIDs(state, socket, roomId), 5000);
     } catch (err) {
         console.error("join failed:", err);
-        socket.emit("error", {message: "Join failed"});
+        refuse("Join failed");
     } finally {
         socket.data.joining = false;
         // the creator may have failed or disconnected before being added to the room
@@ -130,12 +119,6 @@ export function handleOffer(state: RoomState, io: Server, socket: Socket, payloa
     });
 }
 
-export function handleAnswerAck(state: RoomState, io: Server, socket: Socket, payload: unknown): void {
-    const dest = parseDest(payload);
-    if (!dest || !state.inSameRoom(socket, dest)) return;
-    io.to(dest).emit("getAnswerAck", {id: socket.id});
-}
-
 export function handleAnswer(state: RoomState, io: Server, socket: Socket, payload: unknown): void {
     const dest = parseDest(payload);
     const sdp = parseSessionDescription((payload as { sdp?: unknown })?.sdp, "answer");
@@ -152,7 +135,13 @@ export function handleCandidate(state: RoomState, io: Server, socket: Socket, pa
 
 export function handleRoomLeave(state: RoomState, socket: Socket): void {
     const roomId = state.socketRooms.get(socket.id);
-    if (roomId === undefined) return;
+    if (roomId === undefined) {
+        // the user cancelled a join that is still being processed
+        if (socket.data.joining) socket.data.leaveRequested = true;
+        return;
+    }
     state.handleUserRoomDisconnected(socket);
     socket.leave(roomId);
+    socket.join(LOBBY);
+    listRooms(state, socket);
 }

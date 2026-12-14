@@ -194,7 +194,7 @@ test("retrying after a wrong password sends a single join", async () => {
     await sleep(500);
     const bob = await openPeer(browser, {...room("retry"), username: "bob", password: "wrong"});
     const errors = [];
-    bob.on("console", m => m.type() === "error" && errors.push(m.text()));
+    bob.on("console", m => ["error", "warn"].includes(m.type()) && errors.push(m.text()));
     await bob.waitForFunction(() => /password/i.test(document.getElementById("errorMsg").innerText), {timeout: 10000});
     assert.equal(await bob.$eval("#password", e => e.getAttribute("aria-invalid")), "true");
     // a refused join is visible from a background tab and nothing still claims "Joining…"

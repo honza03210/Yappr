@@ -6,8 +6,10 @@ import {getIceServers, resetIceServerCache} from "./credentials.js";
 import {isOriginAllowed} from "../allowed-origins.js";
 
 test("parseJoin accepts a valid join and defaults optional fields", () => {
-    assert.deepEqual(parseJoin({roomId: "r", name: "n", password: "p"}), {roomId: "r", name: "n", password: "p", pfpUrl: ""});
+    assert.deepEqual(parseJoin({roomId: "r", name: "n", password: "p"}), {roomId: "r", name: "n", password: "p", pfpUrl: "", joinId: undefined});
     assert.equal(parseJoin({roomId: "r", name: "n"})?.password, "");
+    assert.equal(parseJoin({roomId: "r", name: "n", joinId: 4})?.joinId, 4);
+    for (const joinId of [-1, 1.5, "4", {}, 2 ** 60]) assert.equal(parseJoin({roomId: "r", name: "n", joinId})?.joinId, undefined);
 });
 
 test("parseJoin rejects malformed payloads", () => {
