@@ -1,82 +1,95 @@
 import {ClientPositions, Position} from "../position/client-positions";
 import {UIManager} from "../ui/ui-manager";
-import {DrawSoundVisualization, StringToColor} from "../ui/visualization";
+import {readLevel, SPEAKING_HOLD_MS, SPEAKING_LEVEL} from "../ui/visualization";
 import {Signaling} from "../signaling/signaling";
 import {SetPanNodeParams} from "../configs/panner-config";
+import type {PeerRow} from "../ui/peer-row";
 
 /**
- * Handles new audio stream - both visualization and spatial audio updates
+ * Handles new audio stream - spatial audio, the per-person mute and the on-air / closeness display
  * @param stream
- * @param remoteAudio
- * @param remoteVideo
+ * @param row the person's row on the page
  * @param id
  * @param signaling
  */
-export function HandleNewReceivedStream(stream: MediaStream, remoteAudio: HTMLAudioElement, remoteVideo: HTMLCanvasElement, id: string, signaling: Signaling) {
+export function HandleNewReceivedStream(stream: MediaStream, row: PeerRow, id: string, signaling: Signaling) {
     const {clientPositions, peerPositions} = signaling;
-    if (remoteAudio) {
-        remoteAudio.muted = true;
-        remoteAudio.srcObject = stream;
-    }
+    // Chrome only feeds WebRTC audio into WebAudio while a (muted) media element plays the stream
+    row.audio.muted = true;
+    row.audio.srcObject = stream;
 
-    // creates the audio pipeline
+    // creates the audio pipeline: source -> panner -> mute gain -> speakers, with a level tap on the source
     const audioCtx = UIManager.appUI.audioCtx;
     if (!audioCtx) return;
-    let microphone = audioCtx.createMediaStreamSource(stream);
-    let analyser = audioCtx.createAnalyser();
-    let panNode = audioCtx.createPanner();
+    const source = audioCtx.createMediaStreamSource(stream);
+    const analyser = audioCtx.createAnalyser();
+    const panNode = audioCtx.createPanner();
+    const muteGain = audioCtx.createGain();
 
     SetPanNodeParams(panNode);
 
-    microphone.connect(panNode);
-    panNode.connect(analyser);
-    analyser.connect(audioCtx.destination);
-
-    let remoteVideoColor: string = "rgba(141,141,141, 0.05)";
-    let remoteVideoStroke: string = StringToColor(id);
+    source.connect(panNode);
+    panNode.connect(muteGain);
+    muteGain.connect(audioCtx.destination);
+    source.connect(analyser);
 
     let muted = false;
+    row.muteButton.onclick = () => {
+        muted = !muted;
+        muteGain.gain.setValueAtTime(muted ? 0 : 1, audioCtx.currentTime);
+        row.setMuted(muted);
+    };
 
-    remoteVideo.onclick = () => {
-        if (muted) {
-            remoteVideoColor = "rgba(141,141,141, 0.05)";
-            muted = false;
-            analyser.connect(audioCtx.destination);
-        } else {
-            remoteVideoColor = "rgba(255,0,0,0.28)";
-            muted = true;
-            analyser.disconnect(audioCtx.destination);
-        }
-    }
-
-    analyser.fftSize = 256;
-    const bufferLength = analyser.frequencyBinCount;
-    const dataArray = new Uint8Array(bufferLength);
-    let canvasCtx = remoteVideo.getContext("2d")!;
-    remoteVideo.style.margin = "auto";
-    const WIDTH = remoteVideo.width;
-    const HEIGHT = remoteVideo.height;
-
+    analyser.fftSize = 512;
+    const buffer = new Uint8Array(analyser.fftSize);
+    let lastVoice = -Infinity;
     let animationFrame = 0;
 
-    function draw() {
-        if (DrawSoundVisualization(canvasCtx, WIDTH, HEIGHT, analyser, dataArray, remoteVideoColor, remoteVideoStroke, bufferLength, id)) {
-            animationFrame = requestAnimationFrame(draw);
-        }
+    function draw(now: number) {
+        if (readLevel(analyser, buffer) > SPEAKING_LEVEL) lastVoice = now;
+        row.setSpeaking(now - lastVoice < SPEAKING_HOLD_MS);
+        animationFrame = requestAnimationFrame(draw);
     }
 
-    const pannerInterval = setInterval(UpdatePannerNodeFromPositions, 250, panNode, clientPositions, peerPositions, id);
+    // closeness is shown whether or not the tab is visible (rAF pauses in background tabs)
+    const proximityInterval = setInterval(() => {
+        UpdatePannerNodeFromPositions(panNode, clientPositions, peerPositions, id);
+        const peer = peerPositions[id];
+        if (!clientPositions.PositionFormat || !peer?.PositionFormat) {
+            row.setProximity(null, 1);
+            return;
+        }
+        const distance = Math.hypot(peer.x - clientPositions.x, peer.y - clientPositions.y, peer.z - clientPositions.z);
+        row.setProximity(distance, loudnessAt(panNode, distance));
+    }, 250);
     animationFrame = requestAnimationFrame(draw);
 
     // tear down the whole audio pipeline and the animation when the peer leaves
     signaling.addPeerCleanup(id, () => {
-        clearInterval(pannerInterval);
+        clearInterval(proximityInterval);
         cancelAnimationFrame(animationFrame);
-        microphone.disconnect();
+        source.disconnect();
         panNode.disconnect();
-        analyser.disconnect();
-        if (remoteAudio) remoteAudio.srcObject = null;
+        muteGain.disconnect();
+        row.audio.srcObject = null;
     });
+}
+
+/**
+ * How loud a voice is at the distance, 0..1, following the panner's distance model
+ */
+export function loudnessAt(panner: PannerNode, distance: number): number {
+    const {refDistance: ref, maxDistance: max, rolloffFactor: rolloff, distanceModel} = panner;
+    const d = Math.max(distance, ref);
+    let gain: number;
+    if (distanceModel === "linear") {
+        gain = 1 - rolloff * (Math.min(d, max) - ref) / (max - ref);
+    } else if (distanceModel === "inverse") {
+        gain = ref / (ref + rolloff * (d - ref));
+    } else {
+        gain = Math.pow(d / ref, -rolloff);
+    }
+    return Math.max(0, Math.min(1, gain));
 }
 
 /**
@@ -91,10 +104,6 @@ export function HandleNewReceivedStream(stream: MediaStream, remoteAudio: HTMLAu
 export function UpdatePannerNodeFromPositions(panner: PannerNode, clientPositions: ClientPositions, peerPositions: {
     [p: string]: Position
 }, id: string) {
-    if (!peerPositions[id]) {
-        return;
-    }
-
     const audioCtx = UIManager.appUI.audioCtx!;
     const t = audioCtx.currentTime;
     const listener = audioCtx.listener;
@@ -122,8 +131,10 @@ export function UpdatePannerNodeFromPositions(panner: PannerNode, clientPosition
         (listener as any).setOrientation?.(clientPositions.heading.x, clientPositions.heading.y, clientPositions.heading.z, 0, 1, 0);
     }
 
-    smooth(panner.positionX, peerPositions[id].x);
-    smooth(panner.positionY, peerPositions[id].y);
-    smooth(panner.positionZ, peerPositions[id].z * zSign);
+    // someone without a game position plays at full volume: put them where the listener is
+    const peer = peerPositions[id]?.PositionFormat ? peerPositions[id] : clientPositions;
+    smooth(panner.positionX, peer.x);
+    smooth(panner.positionY, peer.y);
+    smooth(panner.positionZ, peer.z * zSign);
 }
 

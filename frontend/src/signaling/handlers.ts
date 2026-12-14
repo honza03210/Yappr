@@ -27,9 +27,10 @@ export function RoomJoin(signaling: Signaling) {
  * Cleans up after a peer disconnects
  * @param signaling
  * @param userID
+ * @param announce whether to tell the user that this person left
  */
-export function HandleUserDisconnect(signaling: Signaling, userID: string) {
-    document.getElementById("peerContainer-" + userID)?.remove();
+export function HandleUserDisconnect(signaling: Signaling, userID: string, announce = true) {
+    UIManager.removePeer(userID, announce);
     const peerConnection = signaling.peerConnections[userID];
     if (peerConnection) {
         peerConnection.close();

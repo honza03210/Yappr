@@ -58,8 +58,6 @@ export async function openPeer(browser, params, {instrument = null, join = true}
     if (instrument) await page.evaluateOnNewDocument(instrument);
     await page.goto(`${BASE}/?${new URLSearchParams(params)}`);
     if (join) {
-        await page.click("#initButton");
-        await page.waitForSelector("#joinRoomButton", {visible: true});
         await page.click("#joinRoomButton");
     }
     return page;

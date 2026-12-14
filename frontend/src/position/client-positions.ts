@@ -53,6 +53,8 @@ export class ClientPositions extends Position {
     address: string | null = null;
     /** data channels of all connected peers, GAME_EVENT messages from the game are forwarded to them */
     gameEventChannels = new Set<RTCDataChannel>();
+    /** called when positions start or stop arriving from the game */
+    onLinkChange: (linked: boolean) => void = () => {};
     private readonly token: string | null;
     private reconnectDelay = RECONNECT_MIN_DELAY_MS;
 
@@ -144,7 +146,9 @@ export class ClientPositions extends Position {
             }
 
             this.RawPositions = data.slice(1, data.length).join(";");
+            const linked = this.PositionFormat !== null;
             this.PositionFormat = data[0];
+            if (!linked) this.onLinkChange(true);
             const [x, y, z, pitch, yaw] = data.slice(1, 6).map(finiteOrZero);
             // clamp the pitch and yaw
             this.pitch = Math.max(Math.min(90, pitch), -90);
@@ -166,13 +170,16 @@ export class ClientPositions extends Position {
         if (!(communicator instanceof WebSocket)) return;
 
         communicator.addEventListener("error", (error: any) => {
-            // "close" always follows, reconnection is handled there
-            console.error("Positions WebSocket error:", error);
+            // expected whenever no game is running; "close" always follows and reconnects, the page shows the link state
+            console.debug("Positions WebSocket error:", error);
         });
 
         communicator.addEventListener("close", () => {
             if (this.communicator !== communicator) return;
-            this.PositionFormat = null;
+            if (this.PositionFormat !== null) {
+                this.PositionFormat = null;
+                this.onLinkChange(false);
+            }
             this.communicator = null;
             setTimeout(() => this.connect(), this.reconnectDelay);
             this.reconnectDelay = Math.min(this.reconnectDelay * 2, RECONNECT_MAX_DELAY_MS);

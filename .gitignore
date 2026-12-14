@@ -141,6 +141,12 @@ vite.config.ts.timestamp-*
 **/public/
 
 # AI assistant files
+PRODUCT.md
+DESIGN.md
 CLAUDE.md
 CLAUDE.local.md
 .claude/
+.impeccable/
+
+# the frontend serves its static files (fonts) from here
+!frontend/public/
