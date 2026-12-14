@@ -17,10 +17,13 @@
     --raised: #23272c;
     --seam: #2b2f35;
     --seam-strong: #3a3f46;
+    /* edges that identify a control on their own (inputs): 3:1 against the ground */
+    --edge: #6b717a;
     /* printed label */
     --label: #f2efe9;
     --label-ink: #141619;
     --label-ink-soft: #4a4741;
+    --label-bright: #ffffff;
     /* text on housing */
     --text: #f2efe9;
     --text-soft: #a9aeb6;
@@ -30,6 +33,8 @@
     --on-air-deep: #c85a0a;
     --problem: #ff6b6b;
     --problem-ground: #3a1d1f;
+    --problem-text: #ffd9d9;
+    --problem-edge: #6b3434;
     --ok: #8fd18a;
 
     --font-ui: "Barlow", system-ui, sans-serif;
@@ -181,7 +186,7 @@ button { cursor: pointer; }
 }
 .status[data-tone="problem"] {
     background: var(--problem-ground);
-    color: #ffd9d9;
+    color: var(--problem-text);
     border-bottom-color: var(--problem);
 }
 
@@ -427,7 +432,7 @@ input[type="text"], input[type="password"] {
     min-height: 2.75rem;
     padding: var(--s2) var(--s3);
     background: var(--panel);
-    border: 1px solid var(--seam-strong);
+    border: 1px solid var(--edge);
     border-radius: 0;
     color: var(--text);
     caret-color: var(--on-air);
@@ -556,7 +561,7 @@ input[aria-invalid="true"] { border-color: var(--problem); }
     align-items: center;
     justify-content: center;
     gap: var(--s2);
-    border: 1px solid #6b3434;
+    border: 1px solid var(--problem-edge);
     background: none;
     color: var(--problem);
     font-weight: 600;
@@ -629,8 +634,8 @@ input[aria-invalid="true"] { border-color: var(--problem); }
     .room-row:hover .room-go { border-color: var(--label); }
     .key-secondary:hover { background: var(--label); color: var(--label-ink); }
     .peer-mute:hover { border-color: var(--text-soft); }
-    input[type="text"]:hover, input[type="password"]:hover { border-color: var(--text-faint); }
-    .key-primary:hover { background: #fff; }
+    input[type="text"]:hover, input[type="password"]:hover { border-color: var(--text-soft); }
+    .key-primary:hover { background: var(--label-bright); }
     .quiet:hover { color: var(--text); border-color: var(--text-faint); }
     .leave:hover { background: var(--problem-ground); border-color: var(--problem); }
 }

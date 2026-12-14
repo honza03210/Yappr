@@ -64,6 +64,7 @@ export class PeerRow {
         this.muteButton.type = "button";
         this.muteButton.className = "peer-mute";
         this.muteButton.setAttribute("aria-pressed", "false");
+        // a toggle: the name stays the same, aria-pressed carries the state
         this.muteButton.setAttribute("aria-label", `Mute ${username} for you`);
         this.muteButton.innerHTML =
             `<svg class="icon on" aria-hidden="true"><use href="#i-speaker"/></svg>`
@@ -94,7 +95,6 @@ export class PeerRow {
     setMuted(muted: boolean) {
         this.root.dataset.muted = String(muted);
         this.muteButton.setAttribute("aria-pressed", String(muted));
-        this.muteButton.setAttribute("aria-label", `${muted ? "Unmute" : "Mute"} ${this.username} for you`);
         this.render();
     }
 

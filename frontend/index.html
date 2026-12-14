@@ -62,7 +62,7 @@
     </section>
 
     <aside class="side">
-        <form class="join" id="joinForm" novalidate>
+        <form class="join" id="joinForm" novalidate aria-describedby="errorMsg">
             <h2 class="section-label">Join a room</h2>
             <label class="field">
                 <span>Your name</span>
@@ -70,18 +70,18 @@
             </label>
             <label class="field">
                 <span>Room</span>
-                <input type="text" id="roomID" maxlength="64" autocomplete="off" spellcheck="false" required>
+                <input type="text" id="roomID" maxlength="64" autocomplete="off" spellcheck="false" required aria-describedby="roomHint">
                 <small class="field-hint" id="roomHint">Same name as your friends. A new name starts a new room.</small>
             </label>
             <label class="field">
                 <span>Password <em>optional</em></span>
-                <input type="password" id="password" maxlength="128" autocomplete="off">
-                <small class="field-hint">Set by whoever starts the room. Rooms with a password aren't listed.</small>
+                <input type="password" id="password" maxlength="128" autocomplete="off" aria-describedby="passwordHint">
+                <small class="field-hint" id="passwordHint">Set by whoever starts the room. Rooms with a password aren't listed.</small>
             </label>
             <label class="check">
-                <input type="checkbox" id="voiceProcessing" checked>
+                <input type="checkbox" id="voiceProcessing" checked aria-describedby="vpHint">
                 <span>Echo cancellation
-                    <small>Leave on unless everyone uses headphones; speakers would echo for others.</small>
+                    <small id="vpHint">Leave on unless everyone uses headphones; speakers would echo for others.</small>
                 </span>
             </label>
             <p class="error" id="errorMsg" role="alert"></p>
