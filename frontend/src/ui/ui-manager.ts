@@ -449,6 +449,9 @@ export class UIManager {
         Status.clear("connection");
         if (message === "Invalid password") {
             UIManager.failJoin("Wrong password. Ask whoever started the room.", ui.passwordInput);
+            // the room exists after all, it just isn't listed
+            ui.roomHint.textContent = "This room exists and has a password.";
+            delete ui.roomHint.dataset.tone;
         } else {
             UIManager.failJoin(serverErrorText(message));
         }
