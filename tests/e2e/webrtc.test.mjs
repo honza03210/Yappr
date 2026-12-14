@@ -1,0 +1,138 @@
+// Two real Chrome peers with fake microphones: connection, ICE restart, signaling reconnect, cleanup, audio.
+import {after, before, test} from "node:test";
+import assert from "node:assert/strict";
+import {BASE, launchBrowser, livePcs, openPeer, sleep, startServer, waitConnected} from "./helpers.mjs";
+
+let server, browser;
+before(async () => {
+    server = await startServer();
+    browser = await launchBrowser();
+});
+after(async () => {
+    await browser?.close();
+    await server?.stop();
+});
+
+const room = name => ({room_id: "e2e-" + name, password: "pw", websocket_address: "ws://localhost:1"});
+
+test("peers connect, recover with an ICE restart and rejoin after a server restart", async () => {
+    const alice = await openPeer(browser, {...room("conn"), username: "alice"});
+    await sleep(500);
+    const bob = await openPeer(browser, {...room("conn"), username: "bob"});
+    await waitConnected(alice);
+    await waitConnected(bob);
+
+    // ICE restart: pretend the offerer's connection failed (existing members offer to newcomers -> alice)
+    const ufrag = page => page.evaluate(() =>
+        window.__pcs.find(p => p.signalingState !== "closed").localDescription.sdp.match(/a=ice-ufrag:(\S+)/)[1]);
+    const before = [await ufrag(alice), await ufrag(bob)];
+    await alice.evaluate(() => {
+        const pc = window.__pcs.find(p => p.signalingState !== "closed");
+        Object.defineProperty(pc, "iceConnectionState", {get: () => "failed", configurable: true});
+        pc.dispatchEvent(new Event("iceconnectionstatechange"));
+        setTimeout(() => delete pc.iceConnectionState, 1500);
+    });
+    await sleep(3000);
+    const afterRestart = [await ufrag(alice), await ufrag(bob)];
+    assert.notEqual(afterRestart[0], before[0], "offerer renegotiated ICE");
+    assert.notEqual(afterRestart[1], before[1], "answerer renegotiated ICE");
+    await waitConnected(alice);
+    await waitConnected(bob);
+
+    // signaling server restart: both rejoin, exactly one live connection each
+    await server.stop();
+    await sleep(1500);
+    assert.match(await alice.$eval("#errorMsg", e => e.innerText), /reconnecting/);
+    server = await startServer();
+    await waitConnected(alice, 1, 30000);
+    await waitConnected(bob, 1, 30000);
+    assert.equal(await alice.$$eval("[id^=peerContainer-]", els => els.length), 1, "one peer tile");
+    await alice.close();
+    await bob.close();
+});
+
+test("leaving peers don't leave timers or draw loops behind", async () => {
+    const instrument = () => {
+        const live = new Set();
+        window.__live = live;
+        window.__raf = 0;
+        const si = window.setInterval.bind(window), ci = window.clearInterval.bind(window), raf = window.requestAnimationFrame.bind(window);
+        window.setInterval = (...a) => {
+            const id = si(...a);
+            live.add(id);
+            return id;
+        };
+        window.clearInterval = id => {
+            live.delete(id);
+            ci(id);
+        };
+        window.requestAnimationFrame = cb => raf(t => {
+            window.__raf++;
+            cb(t);
+        });
+    };
+    const alice = await openPeer(browser, {...room("leak"), username: "alice"}, {instrument});
+    const metrics = async () => {
+        await alice.bringToFront();
+        await sleep(300);
+        const r0 = await alice.evaluate(() => window.__raf);
+        await sleep(1000);
+        return alice.evaluate(r0 => ({intervals: window.__live.size, rafPerSec: window.__raf - r0}), r0);
+    };
+    await sleep(1500);
+    const baseline = await metrics();
+    for (let i = 0; i < 3; i++) {
+        const bob = await openPeer(browser, {...room("leak"), username: "bob" + i});
+        await alice.waitForSelector("[id^=peerContainer-]", {timeout: 15000});
+        await sleep(2000);
+        if (i === 0) {
+            const during = await metrics();
+            assert.ok(during.intervals > baseline.intervals && during.rafPerSec > baseline.rafPerSec * 1.5, `peer adds work: ${JSON.stringify(during)}`);
+        }
+        await bob.close();
+        await alice.waitForFunction(() => !document.querySelector("[id^=peerContainer-]"), {timeout: 70000});
+    }
+    await sleep(500);
+    const end = await metrics();
+    assert.equal(end.intervals, baseline.intervals, "timers back to baseline");
+    assert.ok(end.rafPerSec <= baseline.rafPerSec * 1.5 + 5, `draw loops back to baseline: ${JSON.stringify({baseline, end})}`);
+    await alice.close();
+});
+
+test("voice processing on by default, can be turned off; mute toggles the microphone", async () => {
+    const page = await browser.newPage();
+    await page.evaluateOnNewDocument(() => {
+        const gum = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+        navigator.mediaDevices.getUserMedia = async c => {
+            const s = await gum(c);
+            window.__stream = s;
+            return s;
+        };
+    });
+    for (const processing of [true, false]) {
+        await page.goto(BASE + "/");
+        if (!processing) await page.click("#voiceProcessing");
+        await page.click("#initButton");
+        await page.waitForSelector("#muteButton", {visible: true});
+        assert.equal(await page.evaluate(() => window.__stream.getAudioTracks()[0].getSettings().echoCancellation), processing);
+    }
+    const state = () => page.evaluate(() => [window.__stream.getAudioTracks()[0].enabled, document.querySelector("#muteButton").innerText]);
+    await page.click("#muteButton");
+    assert.deepEqual(await state(), [false, "Unmute microphone"]);
+    await page.click("#muteButton");
+    assert.deepEqual(await state(), [true, "Mute microphone"]);
+    await page.close();
+});
+
+test("URL fragment parameters are used and never sent over the network", async () => {
+    const page = await browser.newPage();
+    const sent = [];
+    const cdp = await page.createCDPSession();
+    await cdp.send("Network.enable");
+    cdp.on("Network.requestWillBeSent", e => sent.push(e.request.url + JSON.stringify(e.request.headers)));
+    await page.goto(`${BASE}/?username=q&room_id=r#password=s3cret&username=frag`);
+    await sleep(500);
+    assert.deepEqual(await page.evaluate(() => ["name", "roomID", "password"].map(id => document.getElementById(id).value)), ["frag", "r", "s3cret"]);
+    assert.ok(sent.length > 2 && !sent.some(s => s.includes("s3cret")));
+    await page.close();
+});

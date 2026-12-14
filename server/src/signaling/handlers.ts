@@ -12,7 +12,7 @@ const hashLimiter = new ConcurrencyLimiter(4, 32);
 
 // every member uploads a separate stream to every other member (full mesh), so large rooms overload
 // clients' upload and CPU - beyond this size new joiners are refused
-const MAX_ROOM_SIZE = Number(process.env.MAX_ROOM_SIZE) || 16;
+const maxRoomSize = () => Number(process.env.MAX_ROOM_SIZE) || 16;
 
 // join attempts per IP: burst of 10, then one every 3 seconds (slows down password guessing)
 const joinLimiter = new KeyedRateLimiter(10, 1 / 3);
@@ -93,8 +93,8 @@ export async function handleJoin(state: RoomState, socket: Socket, data: unknown
             socket.emit("error", {message: "Room was closed, try again"});
             return;
         }
-        if (room.members.size >= MAX_ROOM_SIZE) {
-            socket.emit("error", {message: `Room is full (max ${MAX_ROOM_SIZE} people)`});
+        if (room.members.size >= maxRoomSize()) {
+            socket.emit("error", {message: `Room is full (max ${maxRoomSize()} people)`});
             return;
         }
 

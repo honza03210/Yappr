@@ -92,6 +92,13 @@ export async function getIceServers(): Promise<IceServer[]> {
     return inFlight;
 }
 
+/** Clears the cached credentials - for tests */
+export function resetIceServerCache(): void {
+    cache = null;
+    inFlight = null;
+    lastFailure = 0;
+}
+
 export function describeIceProvider(): string {
     const env = process.env;
     if (env.CLOUDFLARE_TURN_KEY_ID && env.CLOUDFLARE_TURN_KEY_API_TOKEN) return "Cloudflare TURN";

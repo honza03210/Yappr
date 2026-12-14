@@ -9,7 +9,11 @@
     "dev:server": "npm --workspace server run dev",
     "dev:frontend": "npm --workspace frontend run dev",
     "prod:frontend": "npm --workspace frontend run prod",
-    "prod:server": "npm --workspace server run prod"
+    "prod:server": "npm --workspace server run prod",
+    "build": "npm --workspace frontend run build && npm --workspace server run build",
+    "typecheck": "npm --workspace frontend exec -- tsc --noEmit && npm --workspace server exec -- tsc --noEmit",
+    "test": "npm --workspace server test",
+    "test:e2e": "npm run build && node --test --test-concurrency=1 \"tests/e2e/*.test.mjs\""
   },
   "keywords": [],
   "author": "",
@@ -22,7 +26,9 @@
   "devDependencies": {
     "concurrently": "^9.2.1",
     "prettier": "^3.6.2",
-    "vite": "^7.3.3"
+    "puppeteer-core": "^24.43.1",
+    "vite": "^7.3.3",
+    "ws": "^8.23.2"
   },
   "dependencies": {
     "jdenticon": "^3.3.0"

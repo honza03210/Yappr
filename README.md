@@ -26,6 +26,14 @@ npm install
 npm run dev
 ```
 
+### Tests
+```
+npm run typecheck   # TypeScript checks of frontend and server
+npm test            # server unit + signaling integration tests
+npm run test:e2e    # builds, then runs two real Chrome peers with fake microphones
+```
+The end-to-end tests need Chrome or Chromium (```CHROME_PATH```, default ```/usr/bin/google-chrome```). All of them run in CI on every push and pull request.
+
 ### TURN server (free, nothing to host)
 Without a TURN server, peers behind strict firewalls or symmetric NATs (some mobile networks, universities, corporate networks) can't connect. Both options below are hosted services with a free tier - copy ```server/.env.example``` to ```server/.env``` and fill in one of them:
 

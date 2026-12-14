@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Type check
+        run: npm run typecheck
+      - name: Server tests
+        run: npm test
+      - name: Browser end-to-end tests
+        # Chrome is preinstalled on GitHub's Ubuntu runners
+        run: npm run test:e2e
+        env:
+          CHROME_PATH: /usr/bin/google-chrome

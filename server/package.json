@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "tsc && node --env-file-if-exists=.env ./dist/index.js",
     "build": "tsc",
-    "prod": "node --env-file-if-exists=.env dist/index.js"
+    "prod": "node --env-file-if-exists=.env dist/index.js",
+    "test": "tsc && node --test \"dist/**/*.test.js\""
   },
   "keywords": [],
   "author": "",
@@ -27,7 +28,8 @@
     "@types/express": "^5.0.3",
     "@types/node": "^24.9.1",
     "@types/socket.io": "^3.0.1",
-    "@types/ws": "^8.18.1"
+    "@types/ws": "^8.18.1",
+    "socket.io-client": "^4.8.4"
   },
   "engines": {
     "node": ">=22.9"
