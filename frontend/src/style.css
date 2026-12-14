@@ -55,6 +55,8 @@
     --s7: 3rem;
 
     --step: 90ms steps(2, end);
+    /* smallest comfortable touch target */
+    --hit: 2.75rem;
     --side: 26rem;
 }
 
@@ -174,7 +176,7 @@ button { cursor: pointer; }
 /* ---------- status strip: one message at a time ---------- */
 
 .status {
-    min-height: 2.75rem;
+    min-height: var(--hit);
     display: flex;
     align-items: center;
     padding: var(--s2) var(--s7);
@@ -320,6 +322,8 @@ body[data-linked="true"] .empty-note { display: none; }
 }
 .pre-join .rooms:not(:empty) + .empty,
 .in-room .peers:not(:empty) + .empty { display: none; }
+/* "nobody here" is only true once the server confirmed the join, not while (re)joining */
+body:not([data-state="in-room"]) #peersEmpty { display: none; }
 
 /* ---------- people on the channel ---------- */
 
@@ -437,7 +441,7 @@ body[data-linked="true"] .empty-note { display: none; }
 
 input[type="text"], input[type="password"] {
     width: 100%;
-    min-height: 2.75rem;
+    min-height: var(--hit);
     padding: var(--s2) var(--s3);
     background: var(--panel);
     border: 1px solid var(--edge);
@@ -503,7 +507,7 @@ input[aria-invalid="true"] { border-color: var(--problem); }
 .fine { color: var(--text-faint); font-size: var(--t-small); }
 
 .quiet {
-    min-height: 2.75rem;
+    min-height: var(--hit);
     border: 1px solid var(--seam-strong);
     background: none;
     color: var(--text-soft);
@@ -609,7 +613,7 @@ input[aria-invalid="true"] { border-color: var(--problem); }
     .bars { height: 1.5rem; gap: 0.1875rem; }
     .bars i { width: 0.5rem; }
     .dist { font-size: var(--t-lead); }
-    .peer-mute { width: 2.75rem; height: 2.75rem; }
+    .peer-mute { width: var(--hit); height: var(--hit); }
 
     /* the mic key is a bar along the bottom edge, always in thumb reach */
     body[data-state="in-room"],
