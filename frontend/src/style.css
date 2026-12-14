@@ -283,6 +283,25 @@ body[data-state="left"] .left-room { display: flex; }
     margin-bottom: var(--s2);
 }
 .empty b { color: var(--text); }
+.empty .key-secondary { margin-top: var(--s5); }
+.empty-note { margin-top: var(--s5); font-size: 0.9375rem; color: var(--text-faint); }
+body[data-linked="true"] .empty-note { display: none; }
+
+.key-secondary {
+    min-height: 3rem;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--s2);
+    padding: 0 var(--s5);
+    border: 2px solid var(--label);
+    background: none;
+    color: var(--label);
+    font: 800 1.25rem/1 var(--font-label);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    transition: background var(--step), color var(--step);
+}
+.key-secondary:hover { background: var(--label); color: var(--label-ink); }
 .pre-join .rooms:not(:empty) + .empty,
 .in-room .peers:not(:empty) + .empty { display: none; }
 
@@ -609,3 +628,6 @@ input[aria-invalid="true"] { border-color: var(--problem); }
 @media (prefers-reduced-motion: reduce) {
     * { transition: none !important; }
 }
+
+/* while alone, the invite button in the empty state is the one to use */
+body:has(#peerContainer:empty) .you-actions .copy-invite { display: none; }

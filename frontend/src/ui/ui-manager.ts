@@ -64,7 +64,7 @@ export class UIManager {
      * Reads values from the url and fills them into the input fields
      */
     static PrefillFieldsFromUrl() {
-        UIManager.appUI.nameInput.value = getUrlParam("username") ?? "";
+        UIManager.appUI.nameInput.value = getUrlParam("username") ?? readStoredName();
         UIManager.appUI.roomIDInput.value = getUrlParam("room_id") ?? "";
         UIManager.appUI.passwordInput.value = getUrlParam("password", "password-INSECURE") ?? "";
         UIManager.updateRoomHint();
@@ -125,6 +125,9 @@ export class UIManager {
             ui.roomIDInput.focus();
             ui.roomIDInput.select();
         });
+
+        document.querySelectorAll<HTMLButtonElement>(".copy-invite").forEach(button =>
+            button.addEventListener("click", () => void UIManager.copyInvite()));
 
         // connection statistics are collected only when the page is opened with the "stats" parameter
         if (UIManager.collectStats) {
@@ -328,6 +331,7 @@ export class UIManager {
         UIManager.showFormError("");
         UIManager.appUI.passwordInput.removeAttribute("aria-invalid");
         const name = UIManager.appUI.nameInput.value;
+        if (!/^user-[a-z0-9]{8}$/.test(name)) storeName(name);
         document.getElementById("selfName")!.textContent = name;
         document.getElementById("selfAvatar")!.replaceChildren(createAvatar(name, UIManager.pfpUrl));
         UIManager.setState("in-room");
@@ -423,6 +427,7 @@ export class UIManager {
         UIManager.gameLinked = linked;
         const chip = document.getElementById("gameLink")!;
         chip.dataset.linked = String(linked);
+        document.body.dataset.linked = String(linked);
         document.getElementById("gameLinkText")!.textContent = linked ? "Game linked" : "No game linked";
         chip.title = linked
             ? "Voices come from where people stand in the game"
@@ -430,6 +435,22 @@ export class UIManager {
         UIManager.refreshChrome();
         if (wasLinked && !linked && UIManager.state === "in-room") {
             Status.flash("Lost the link to your game. Everyone plays at full volume until it's back.");
+        }
+    }
+
+    /**
+     * Copies a link that opens this page with the room filled in. The room goes in the URL fragment,
+     * which browsers never send to a server; the password is never part of the link.
+     */
+    static async copyInvite() {
+        const url = `${location.origin}${location.pathname}#${new URLSearchParams({room_id: UIManager.roomName})}`;
+        const note = UIManager.appUI.passwordInput.value ? " Tell them the password separately." : "";
+        try {
+            await navigator.clipboard.writeText(url);
+            Status.flash(`Invite link copied.${note}`);
+        } catch {
+            // clipboard blocked (e.g. plain http): show the link so it can be copied by hand
+            Status.flash(`Copy this link: ${url}${note}`, 20000);
         }
     }
 
@@ -490,6 +511,24 @@ export class UIManager {
             ui.roomHint.textContent = "No open room with this name. Joining starts a new one, unless it has a password.";
             ui.roomHint.dataset.tone = "new";
         }
+    }
+}
+
+const NAME_KEY = "yappr.name";
+
+function readStoredName(): string {
+    try {
+        return localStorage.getItem(NAME_KEY) ?? "";
+    } catch {
+        return "";
+    }
+}
+
+function storeName(name: string) {
+    try {
+        localStorage.setItem(NAME_KEY, name);
+    } catch {
+        // storage blocked - the name just isn't remembered
     }
 }
 

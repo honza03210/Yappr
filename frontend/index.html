@@ -52,7 +52,11 @@
             <ul class="peers" id="peerContainer"></ul>
             <div class="empty" id="peersEmpty">
                 <p class="empty-title">Nobody else here yet</p>
-                <p>Anyone who joins <b class="room-ref"></b> shows up here. Rows are sorted by how close people are in your game.</p>
+                <p>Send your friends the invite link. Anyone who joins <b class="room-ref"></b> shows up here, closest first.</p>
+                <button type="button" class="key-secondary copy-invite">
+                    <svg class="icon" aria-hidden="true"><use href="#i-link"/></svg> Copy invite link
+                </button>
+                <p class="empty-note" id="gameNote">No game linked yet, so everyone will sound equally loud. Start your game with its Yappr integration to hear people by distance.</p>
             </div>
         </div>
     </section>
@@ -103,6 +107,7 @@
                 </span>
             </label>
             <div class="you-actions">
+                <button type="button" class="quiet copy-invite">Copy invite link</button>
                 <button type="button" id="downloadStatsButton" class="quiet hidden">Download statistics</button>
                 <button type="button" id="leaveRoomButton" class="leave">
                     <svg class="icon" aria-hidden="true"><use href="#i-leave"/></svg> Leave room
