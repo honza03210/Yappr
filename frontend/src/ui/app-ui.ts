@@ -1,5 +1,5 @@
 /**
- * An interface to keep HTML elements inside UI manager with no need to look them up in DOM
+ * The page's controls, looked up once with no need to look them up in DOM
  */
 export interface AppUI {
     nameInput: HTMLInputElement;
@@ -11,6 +11,4 @@ export interface AppUI {
     joinButton: HTMLButtonElement;
     muteButton: HTMLButtonElement;
     peerContainer: HTMLUListElement;
-    audioCtx: AudioContext | undefined;
-    localAudioStream: MediaStream | undefined;
 }
