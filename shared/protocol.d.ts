@@ -29,6 +29,8 @@ export interface JoinRequest {
     password: string;
     /** http(s) URL of a profile picture, or empty */
     pfpUrl: string;
+    /** echoed in the reply, so the client knows which join a reply answers */
+    joinId?: number;
 }
 
 export interface RoomSummary {
@@ -41,6 +43,7 @@ export interface RoomSummary {
 export interface ClientToServerEvents {
     listRooms: () => void;
     join: (request: JoinRequest) => void;
+    /** leaves the room, or cancels a join the server is still processing */
     roomLeave: () => void;
     offer: (payload: { dest: string, sdp: SessionDescription }) => void;
     answer: (payload: { dest: string, sdp: SessionDescription }) => void;
@@ -53,9 +56,9 @@ export interface ServerToClientEvents {
     connected: () => void;
     /** the open rooms: once on connecting, on request, and whenever they change while not in a room */
     listRooms: (payload: { roomsList: RoomSummary[] }) => void;
-    roomConnected: (payload: { selfID: string, roomID: string, memberCount: number }) => void;
-    /** a join or another request was refused */
-    error: (payload: { message: string }) => void;
+    roomConnected: (payload: { selfID: string, roomID: string, memberCount: number, joinId?: number }) => void;
+    /** a join was refused (or cancelled with roomLeave) */
+    joinRefused: (payload: { message: string, joinId?: number }) => void;
     userCredentials: (payload: { selfID: string, credentials: IceServer[] }) => void;
     PeerJoined: (payload: { id: string, username: string, pfpUrl: string }) => void;
     userDisconnected: (payload: { id: string }) => void;

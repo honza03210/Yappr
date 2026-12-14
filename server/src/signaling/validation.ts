@@ -34,7 +34,9 @@ export function parseJoin(data: unknown): JoinRequest | null {
     if (!isBoundedString(password ?? "", LIMITS.passwordLength)) return null;
     // the profile picture is optional and dropped when invalid rather than rejecting the join
     const pfp = isBoundedString(pfpUrl, LIMITS.pfpUrlLength) && /^https?:\/\//i.test(pfpUrl) ? pfpUrl : "";
-    return {roomId, name, password: (password as string | undefined) ?? "", pfpUrl: pfp};
+    // the join id is only echoed back: anything but a small whole number is ignored
+    const joinId = Number.isSafeInteger(data.joinId) && (data.joinId as number) >= 0 ? data.joinId as number : undefined;
+    return {roomId, name, password: (password as string | undefined) ?? "", pfpUrl: pfp, joinId};
 }
 
 export function parseSessionDescription(value: unknown, expectedType: "offer" | "answer"): SessionDescription | null {

@@ -13,13 +13,12 @@ export function RoomJoin(signaling: Signaling) {
     const typed = UIManager.appUI.nameInput.value.trim();
     const username = typed || `user-${Math.random().toString(36).substring(2, 10)}`;
 
-    signaling.joinPayload = {
+    signaling.join({
         roomId: UIManager.appUI.roomIDInput.value,
         name: username,
         password: UIManager.appUI.passwordInput.value,
         pfpUrl: UIManager.pfpUrl
-    };
-    signaling.Send("join", signaling.joinPayload);
+    });
 }
 
 

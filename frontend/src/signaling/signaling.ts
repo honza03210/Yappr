@@ -5,12 +5,12 @@ import {StatSample} from "../audio/stat-sample";
 import {bindSignalingEvents} from "./events";
 import type {ClientToServerEvents, JoinRequest, ServerToClientEvents} from "../../../shared/protocol";
 
+
 export type SignalingSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
 /** ICE candidates received before the peer connection was ready for them */
 export type CandidateQueue = { [peerId: string]: { popped: boolean, queue: { candidate: RTCIceCandidateInit }[] } };
 
-export type JoinPayload = JoinRequest;
 
 /**
  * The client's session: connection to the signaling server plus all state about the room and its peers
@@ -24,8 +24,13 @@ export class Signaling {
     readonly peerStats: { [peerId: string]: StatSample[] } = {};
     /** per-peer teardown functions (timers, audio nodes, ...) run when the peer leaves */
     private peerCleanups: { [peerId: string]: (() => void)[] } = {};
-    /** the last join request, kept to rejoin the room after a signaling reconnect; null when not in a room */
-    joinPayload: JoinPayload | null = null;
+    /** the room this client wants to be in, sent again after a signaling reconnect; null when it wants none */
+    joinPayload: JoinRequest | null = null;
+    private lastJoinId = 0;
+    /** the join whose reply the client is waiting for */
+    private pendingJoinId: number | null = null;
+    /** joins the server hasn't answered yet, cancelled ones included */
+    private unanswered = new Map<number, () => void>();
     readonly credentialsReady: Promise<void>;
     private resolveCredentials!: () => void;
 
@@ -36,6 +41,7 @@ export class Signaling {
     constructor(socket: SignalingSocket, readonly clientPositions: ClientPositions) {
         this.socket = socket;
         this.credentialsReady = new Promise(r => this.resolveCredentials = r);
+        socket.on("disconnect", () => this.forgetJoins());
         bindSignalingEvents(this);
     }
 
@@ -44,6 +50,82 @@ export class Signaling {
      */
     Send<E extends keyof ClientToServerEvents>(event: E, ...args: Parameters<ClientToServerEvents[E]>) {
         this.socket.emit(event, ...args);
+    }
+
+    /** Asks to join a room. The reply is matched to this request by its join id. */
+    join(request: JoinRequest) {
+        this.joinPayload = request;
+        this.sendJoin();
+    }
+
+    /** Joins the wanted room again (after a reconnect: the server forgot this client) */
+    rejoin() {
+        if (this.joinPayload) this.sendJoin();
+    }
+
+    private sendJoin() {
+        const joinId = ++this.lastJoinId;
+        this.pendingJoinId = joinId;
+        this.unanswered.set(joinId, () => {});
+        this.Send("join", {...this.joinPayload!, joinId});
+    }
+
+    /**
+     * Records the server's reply to a join
+     * @returns whether it answers the join the client is waiting for (otherwise it is stale: cancelled or superseded)
+     */
+    takeJoinReply(joinId: number | undefined): boolean {
+        if (joinId === undefined) return false;
+        this.unanswered.get(joinId)?.();
+        this.unanswered.delete(joinId);
+        if (joinId !== this.pendingJoinId) return false;
+        this.pendingJoinId = null;
+        return true;
+    }
+
+    /**
+     * Resolves once the server answered every join sent so far (a new join while one is still being
+     * processed would be refused), or after a few seconds
+     */
+    whenJoinsAnswered(): Promise<void> {
+        if (this.unanswered.size === 0) return Promise.resolve();
+        return new Promise(resolve => {
+            const timer = setTimeout(done, 5000);
+            const waiting = new Set(this.unanswered.keys());
+            function done() {
+                clearTimeout(timer);
+                resolve();
+            }
+            for (const id of waiting) {
+                const previous = this.unanswered.get(id)!;
+                this.unanswered.set(id, () => {
+                    previous();
+                    waiting.delete(id);
+                    if (waiting.size === 0) done();
+                });
+            }
+        });
+    }
+
+    /** Stops a join the server is still processing; its reply will be ignored */
+    cancelJoin() {
+        if (this.pendingJoinId !== null) this.Send("roomLeave");
+        this.pendingJoinId = null;
+        this.joinPayload = null;
+    }
+
+    /** Leaves the room */
+    leave() {
+        this.pendingJoinId = null;
+        this.joinPayload = null;
+        this.Send("roomLeave");
+    }
+
+    /** The connection to the server dropped: it forgot every join, none will be answered */
+    forgetJoins() {
+        this.pendingJoinId = null;
+        for (const answered of this.unanswered.values()) answered();
+        this.unanswered.clear();
     }
 
     /**

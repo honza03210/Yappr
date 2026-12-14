@@ -25,11 +25,16 @@ const eventHandlers: Handlers = {
             }
             Status.set("connection", "Reconnected to the server, rejoining the room…", Priority.connection, "problem");
             signaling.IceCandidateQueue = {};
-            signaling.Send("join", signaling.joinPayload);
+            signaling.rejoin();
         }
     },
 
-    roomConnected: (_, data) => {
+    roomConnected: (signaling, data) => {
+        // in a room the client no longer wants (the join was cancelled): leave it again
+        if (!signaling.takeJoinReply(data.joinId)) {
+            signaling.Send("roomLeave");
+            return;
+        }
         UIManager.onJoined(data.memberCount || 1, data.roomID);
     },
 
@@ -37,11 +42,13 @@ const eventHandlers: Handlers = {
         HandleUserDisconnect(signaling, data.id);
     },
 
-    error: (signaling, data) => {
-        console.error("Error: " + data.message);
-        // a failed (re)join must not be retried automatically
-        if (UIManager.state !== "in-room") signaling.joinPayload = null;
-        UIManager.onServerError(data?.message ?? "Something went wrong");
+    joinRefused: (signaling, data) => {
+        // the answer to a cancelled or superseded join
+        if (!signaling.takeJoinReply(data.joinId)) return;
+        console.warn("Join refused: " + data.message);
+        // a refused (re)join must not be retried automatically
+        signaling.joinPayload = null;
+        UIManager.onServerError(data.message ?? "Something went wrong");
     },
 
     listRooms: (_, data) => {

@@ -7,6 +7,8 @@ export type * from "../../../shared/protocol.js";
 export interface SocketData {
     /** a join of this socket is being processed */
     joining?: boolean;
+    /** roomLeave arrived while the join was being processed: don't let it finish */
+    leaveRequested?: boolean;
 }
 
 export type YapprServer = Server<ClientToServerEvents, ServerToClientEvents, Record<string, never>, SocketData>;

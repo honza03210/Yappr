@@ -27,23 +27,25 @@ export function listRooms(state: RoomState, socket: Socket): void {
 }
 
 export async function handleJoin(state: RoomState, socket: Socket, data: unknown): Promise<void> {
+    const join = parseJoin(data);
+    const refuse = (message: string) => socket.emit("joinRefused", {message, joinId: join?.joinId});
     if (socket.data.joining || state.socketRooms.has(socket.id)) {
-        socket.emit("error", {message: "You are already connected to a room"});
+        refuse("You are already connected to a room");
         return;
     }
-    const join = parseJoin(data);
     if (!join) {
-        socket.emit("error", {message: "Invalid join request"});
+        refuse("Invalid join request");
         return;
     }
     if (!joinLimiter.tryTake(clientIp(socket))) {
-        socket.emit("error", {message: "Too many join attempts, wait a moment"});
+        refuse("Too many join attempts, wait a moment");
         return;
     }
 
     const {name, password, pfpUrl} = join;
     const roomId = roomKey(join.roomId);
     socket.data.joining = true;
+    socket.data.leaveRequested = false;
     let room: Room | undefined;
     try {
         room = state.rooms.get(roomId);
@@ -61,23 +63,27 @@ export async function handleJoin(state: RoomState, socket: Socket, data: unknown
                 if (valid === null) {
                     hash = null;
                 } else if (!valid) {
-                    socket.emit("error", {message: "Invalid password"});
+                    refuse("Invalid password");
                     return;
                 }
             }
         }
         if (hash === null) {
-            socket.emit("error", {message: "Server is busy, try again in a moment"});
+            refuse("Server is busy, try again in a moment");
             return;
         }
         // state may have changed while hashing
         if (!socket.connected) return;
+        if (socket.data.leaveRequested) {
+            refuse("Join cancelled");
+            return;
+        }
         if (state.rooms.get(roomId) !== room) {
-            socket.emit("error", {message: "Room was closed, try again"});
+            refuse("Room was closed, try again");
             return;
         }
         if (room.members.size >= maxRoomSize()) {
-            socket.emit("error", {message: `Room is full (max ${maxRoomSize()} people)`});
+            refuse(`Room is full (max ${maxRoomSize()} people)`);
             return;
         }
 
@@ -88,11 +94,11 @@ export async function handleJoin(state: RoomState, socket: Socket, data: unknown
         state.onRoomsChanged();
 
         socket.broadcast.to(roomId).emit("PeerJoined", {id: socket.id, username: name, pfpUrl});
-        socket.emit("roomConnected", {selfID: socket.id, roomID: room.name, memberCount: room.members.size});
+        socket.emit("roomConnected", {selfID: socket.id, roomID: room.name, memberCount: room.members.size, joinId: join.joinId});
         await sendUserCredentials(socket, name);
     } catch (err) {
         console.error("join failed:", err);
-        socket.emit("error", {message: "Join failed"});
+        refuse("Join failed");
     } finally {
         socket.data.joining = false;
         // the creator may have failed or disconnected before being added to the room
@@ -129,7 +135,11 @@ export function handleCandidate(state: RoomState, io: Server, socket: Socket, pa
 
 export function handleRoomLeave(state: RoomState, socket: Socket): void {
     const roomId = state.socketRooms.get(socket.id);
-    if (roomId === undefined) return;
+    if (roomId === undefined) {
+        // the user cancelled a join that is still being processed
+        if (socket.data.joining) socket.data.leaveRequested = true;
+        return;
+    }
     state.handleUserRoomDisconnected(socket);
     socket.leave(roomId);
     socket.join(LOBBY);

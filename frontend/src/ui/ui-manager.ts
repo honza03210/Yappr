@@ -48,8 +48,8 @@ export class UIManager {
     private static focusAfterJoin = false;
     /** the last join was refused or failed: the band, tab and strip keep saying so until the next try */
     static joinFailed = false;
-    /** the user cancelled a join that may still be answered by the server */
-    private static joinCancelled = false;
+    /** counts join attempts: one that was cancelled (or replaced) notices it after each wait */
+    private static joinAttempt = 0;
     private static stateBeforeJoin: PageState = "idle";
 
     static Initialize() {
@@ -227,7 +227,8 @@ export class UIManager {
         if (UIManager.state === "joining" || UIManager.state === "in-room" || UIManager.state === "reconnecting") return;
         const previous = UIManager.state;
         UIManager.stateBeforeJoin = previous;
-        UIManager.joinCancelled = false;
+        const attempt = ++UIManager.joinAttempt;
+        const cancelled = () => attempt !== UIManager.joinAttempt;
         UIManager.focusAfterJoin = !!document.activeElement?.closest("#joinForm, .left-room, .rooms");
         ui.roomIDInput.value = ui.roomIDInput.value.trim();
         if (!ui.roomIDInput.value) {
@@ -242,24 +243,27 @@ export class UIManager {
         try {
             if (!ui.localAudioStream) await UIManager.initAudio();
         } catch (err) {
-            if (UIManager.joinCancelled) return;
+            if (cancelled()) return;
             Status.clear("connection");
             UIManager.failJoin(microphoneErrorText(err));
             return;
         }
         // cancelled while the browser was asking for the microphone
-        if (UIManager.joinCancelled) {
+        if (cancelled()) {
             UIManager.releaseMicrophone();
             return;
         }
+        // a cancelled join may still be in progress on the server
+        await UIManager.signaling.whenJoinsAnswered();
+        if (cancelled()) return;
         RoomJoin(UIManager.signaling);
     }
 
     /** Stops waiting for the microphone or the server and goes back to where the join started */
     static cancelJoin() {
         if (UIManager.state !== "joining") return;
-        UIManager.joinCancelled = true;
-        UIManager.signaling.joinPayload = null;
+        UIManager.joinAttempt++;
+        UIManager.signaling.cancelJoin();
         Status.clear("connection");
         const back = UIManager.stateBeforeJoin === "left" ? "left" : "idle";
         UIManager.setState(back);
@@ -394,12 +398,6 @@ export class UIManager {
 
     /** The server confirmed the join */
     static onJoined(memberCount: number, roomName?: string) {
-        // the user cancelled while the server was still letting them in: leave again right away
-        if (UIManager.state !== "joining" && UIManager.state !== "reconnecting") {
-            UIManager.joinCancelled = false;
-            UIManager.signaling.Send("roomLeave");
-            return;
-        }
         // the server ignores case in room names and answers with the room's own spelling
         if (roomName) UIManager.roomName = roomName;
         const wasReconnecting = UIManager.state === "reconnecting";
@@ -433,11 +431,6 @@ export class UIManager {
         const ui = UIManager.appUI;
         if (UIManager.state === "in-room") {
             Status.flash(message);
-            return;
-        }
-        // the answer to a join the user already cancelled
-        if (UIManager.joinCancelled && UIManager.state !== "joining") {
-            UIManager.joinCancelled = false;
             return;
         }
         if (UIManager.state === "reconnecting") UIManager.dropAllPeers();
@@ -480,8 +473,7 @@ export class UIManager {
      */
     static Leave() {
         const signaling = UIManager.signaling;
-        signaling.joinPayload = null;
-        signaling.Send("roomLeave");
+        signaling.leave();
         UIManager.dropAllPeers();
         UIManager.releaseMicrophone();
         Status.clear("connection");

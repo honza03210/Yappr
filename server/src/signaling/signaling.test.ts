@@ -55,7 +55,7 @@ function next<T = any>(socket: Socket, event: string, ms = 3000): Promise<T> {
 function join(socket: Socket, payload: unknown): Promise<string> {
     const result = Promise.race([
         next(socket, "roomConnected").then(() => "ok"),
-        next<{ message: string }>(socket, "error").then(e => e.message),
+        next<{ message: string }>(socket, "joinRefused").then(e => e.message),
     ]);
     socket.emit("join", payload);
     return result;
@@ -157,6 +157,29 @@ test("sockets outside rooms get the open rooms list when it changes, members don
     assert.deepEqual(list.find(r => r.roomID === "pushed-room"), {roomID: "pushed-room", numberOfUsers: 1});
     await new Promise(r => setTimeout(r, 400));
     assert.equal(memberUpdates, 0);
+});
+
+test("replies echo the join id; roomLeave cancels a join still being processed", async () => {
+    const [a, b, c] = await Promise.all([connect(), connect(), connect()]);
+    const confirmed = next(a, "roomConnected");
+    a.emit("join", {roomId: "ids", name: "a", password: "pw", joinId: 7});
+    assert.equal((await confirmed).joinId, 7);
+
+    const refused = next(b, "joinRefused");
+    b.emit("join", {roomId: "ids", name: "b", password: "nope", joinId: 3});
+    assert.deepEqual(await refused, {message: "Invalid password", joinId: 3});
+
+    // the password hash takes a moment: the leave arrives while the join is in progress
+    const cancelled = next(c, "joinRefused");
+    c.emit("join", {roomId: "ids", name: "c", password: "pw", joinId: 9});
+    c.emit("roomLeave");
+    assert.deepEqual(await cancelled, {message: "Join cancelled", joinId: 9});
+    // and the socket can join again right away
+    const again = next(c, "roomConnected");
+    c.emit("join", {roomId: "ids", name: "c", password: "pw", joinId: 10});
+    const reply = await again;
+    assert.equal(reply.joinId, 10);
+    assert.equal(reply.memberCount, 2);
 });
 
 test("rooms are capped at MAX_ROOM_SIZE", async () => {
