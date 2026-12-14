@@ -42,7 +42,8 @@ test("peers connect, recover with an ICE restart and rejoin after a server resta
     // signaling server restart: both rejoin, exactly one live connection each
     await server.stop();
     await sleep(1500);
-    assert.match(await alice.$eval("#errorMsg", e => e.innerText), /reconnecting/);
+    assert.match(await alice.$eval("#statusLine", e => e.innerText), /reconnecting/);
+    assert.match(await alice.title(), /^Reconnecting/);
     server = await startServer();
     await waitConnected(alice, 1, 30000);
     await waitConnected(bob, 1, 30000);
@@ -110,17 +111,32 @@ test("voice processing on by default, can be turned off; mute toggles the microp
         };
     });
     for (const processing of [true, false]) {
-        await page.goto(BASE + "/");
+        await page.goto(`${BASE}/?${new URLSearchParams({...room("vp" + processing), username: "v"})}`);
         if (!processing) await page.click("#voiceProcessing");
-        await page.click("#initButton");
+        await page.click("#joinRoomButton");
         await page.waitForSelector("#muteButton", {visible: true});
         assert.equal(await page.evaluate(() => window.__stream.getAudioTracks()[0].getSettings().echoCancellation), processing);
     }
-    const state = () => page.evaluate(() => [window.__stream.getAudioTracks()[0].enabled, document.querySelector("#muteButton").innerText]);
+    const state = () => page.evaluate(() => [window.__stream.getAudioTracks()[0].enabled, document.querySelector("#muteButton").getAttribute("aria-pressed")]);
     await page.click("#muteButton");
-    assert.deepEqual(await state(), [false, "Unmute microphone"]);
-    await page.click("#muteButton");
-    assert.deepEqual(await state(), [true, "Mute microphone"]);
+    assert.deepEqual(await state(), [false, "true"]);
+    assert.match(await page.title(), /^Muted/);
+    // the M key toggles too, but not while typing
+    await page.keyboard.press("m");
+    assert.deepEqual(await state(), [true, "false"]);
+    assert.match(await page.title(), /^On air/);
+
+    // switching echo cancellation mid-call swaps in a new microphone track
+    await page.click("#voiceProcessingLive");
+    await page.waitForFunction(() => window.__stream.getAudioTracks()[0].getSettings().echoCancellation === true, {timeout: 5000});
+
+    // leaving stays on the page, releases the microphone and can rejoin
+    await page.click("#leaveRoomButton");
+    await page.waitForSelector("#rejoinButton", {visible: true});
+    assert.equal(await page.evaluate(() => window.__stream.getAudioTracks()[0].readyState), "ended");
+    await page.click("#rejoinButton");
+    await page.waitForSelector("#muteButton", {visible: true});
+    assert.equal(await page.evaluate(() => window.__stream.getAudioTracks()[0].readyState), "live");
     await page.close();
 });
 
@@ -166,9 +182,10 @@ test("autojoin without a user gesture asks for a click to enable sound", async (
         };
     };
     const page = await openPeer(browser, {...room("gesture"), username: "solo", autojoin: "1"}, {join: false, instrument});
-    await page.waitForFunction(() => document.getElementById("errorMsg").innerText.includes("Click anywhere"), {timeout: 10000});
+    await page.waitForFunction(() => document.getElementById("statusLine").innerText.includes("Click anywhere"), {timeout: 10000});
+    assert.match(await page.title(), /^Click to hear/);
     await page.click("body");
-    await page.waitForFunction(() => window.__resumed && document.getElementById("errorMsg").innerText === "", {timeout: 5000});
+    await page.waitForFunction(() => window.__resumed && !document.getElementById("statusLine").innerText.includes("Click anywhere"), {timeout: 5000});
     await page.close();
 });
 
@@ -176,14 +193,17 @@ test("retrying after a wrong password sends a single join", async () => {
     const alice = await openPeer(browser, {...room("retry"), username: "alice"});
     await sleep(500);
     const bob = await openPeer(browser, {...room("retry"), username: "bob", password: "wrong"});
-    await bob.waitForFunction(() => document.getElementById("errorMsg").innerText === "Invalid password", {timeout: 10000});
+    const errors = [];
+    bob.on("console", m => m.type() === "error" && errors.push(m.text()));
+    await bob.waitForFunction(() => /password/i.test(document.getElementById("errorMsg").innerText), {timeout: 10000});
+    assert.equal(await bob.$eval("#password", e => e.getAttribute("aria-invalid")), "true");
     await bob.$eval("#password", e => e.value = "pw");
     await bob.click("#joinRoomButton");
     await waitConnected(bob);
     await sleep(1500);
     // a duplicate join would be answered with "You are already connected to a room"
-    assert.equal(await bob.$eval("#errorMsg", e => e.innerText), "Invalid password");
-    assert.equal(await bob.$eval("#joinRoomButton", e => getComputedStyle(e).display), "none");
+    assert.ok(!errors.some(e => e.includes("already connected")), errors.join("\n"));
+    assert.equal(await bob.$eval("#joinRoomButton", e => e.offsetParent), null, "join form hidden in the room");
     await alice.close();
     await bob.close();
 });

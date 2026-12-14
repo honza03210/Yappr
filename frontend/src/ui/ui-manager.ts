@@ -1,151 +1,244 @@
 import type {AppUI} from "../interfaces/app-ui";
-import {RoomJoin} from "../signaling/handlers";
+import {HandleUserDisconnect, RoomJoin} from "../signaling/handlers";
 import {Signaling} from "../signaling/signaling";
 import {BindStreamAnimation} from "./visualization";
-import * as jdenticon from "jdenticon";
 import {getUrlParam} from "../configs/url-params";
+import {createAvatar, PeerRow} from "./peer-row";
+import {Priority, setFavicon, setTitle, Status} from "./status";
 
-export const RECONNECTING_MESSAGE = "Lost connection to the server, reconnecting...";
+export const RECONNECTING_MESSAGE = "Lost connection to the server, reconnecting…";
+const SOUND_MESSAGE = "Click anywhere on this page to hear the others. Your browser blocks sound until you do.";
+
+/**
+ * idle: the join form; joining: waiting for the microphone and the server; in-room;
+ * reconnecting: lost the signaling server while in a room; left: left the room on purpose
+ */
+export type PageState = "idle" | "joining" | "in-room" | "reconnecting" | "left";
+
+interface OpenRoom {
+    roomID: string;
+    numberOfUsers: number;
+}
+
+const ROOM_HINT = "Same name as your friends. A new name starts a new room.";
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /**
  * Class that takes care of all the frontend UI update logic and state
  */
 export class UIManager {
     static appUI: AppUI;
-    static inRoom: boolean = false;
-    static buttonsBound = false;
+    static signaling: Signaling;
+    static state: PageState = "idle";
     static pfpUrl: string = "";
     static collectStats: boolean = getUrlParam("stats") !== null;
-    static autoJoin: boolean = false;
+    static muted = false;
+    static gameLinked = false;
+    static soundLocked = false;
+    static roomName = "";
+    static openRooms: OpenRoom[] = [];
+    static readonly peers = new Map<string, PeerRow>();
+    private static stopMeter: (() => void) | undefined;
 
     static Initialize() {
+        const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
         UIManager.appUI = {
-            localVisualization: document.getElementById('localVisualization') as HTMLCanvasElement,
-            localAudio: document.getElementById('localAudio') as HTMLAudioElement,
-            audioMenu: document.getElementById('audio-menu') as HTMLDivElement,
-            nameInput: document.getElementById('name') as HTMLInputElement,
-            passwordInput: document.getElementById("password") as HTMLInputElement,
-            roomIDInput: document.getElementById("roomID") as HTMLInputElement,
-            roomList: document.getElementById("roomList") as HTMLDivElement,
-            errorMsgLabel: document.getElementById("errorMsg") as HTMLDivElement,
-            peerContainer: document.getElementById("peerContainer") as HTMLDivElement,
+            nameInput: byId("name"),
+            passwordInput: byId("password"),
+            roomIDInput: byId("roomID"),
+            roomHint: byId("roomHint"),
+            errorMsgLabel: byId("errorMsg"),
+            joinForm: byId("joinForm"),
+            joinButton: byId("joinRoomButton"),
+            muteButton: byId("muteButton"),
+            peerContainer: byId("peerContainer"),
             audioCtx: undefined,
             localAudioStream: undefined,
-        }
-        this.setPfp();
-    }
-
-    /**
-     * reads the pfp_url from the url and displays it
-     */
-    static setPfp() {
+        };
         UIManager.pfpUrl = getUrlParam("pfp_url") ?? "";
-        if (UIManager.pfpUrl.length > 6) {
-            const pfp = document.createElement("img");
-            pfp.classList.add("pfp");
-            pfp.height = 64;
-            pfp.width = 64;
-            pfp.src = UIManager.pfpUrl;
-            UIManager.appUI.audioMenu.append(pfp);
-        } else {
-            const pfp: SVGSVGElement = document.createElementNS(
-                "http://www.w3.org/2000/svg",
-                "svg"
-            );
-
-            pfp.classList.add("pfp");
-            pfp.setAttribute("width", "70");
-            pfp.setAttribute("height", "70");
-
-            pfp.style.borderRadius = "50%";
-            pfp.style.overflow = "hidden";
-
-            UIManager.appUI.audioMenu.append(pfp);
-
-            jdenticon.update(pfp, UIManager.appUI.nameInput.value);
-
-            UIManager.appUI.nameInput.onchange = (e) => {
-                jdenticon.update(pfp, UIManager.appUI.nameInput.value);
-            }
-        }
+        UIManager.refreshChrome();
     }
 
     /**
      * Reads values from the url and fills them into the input fields
-     * @constructor
      */
     static PrefillFieldsFromUrl() {
         UIManager.appUI.nameInput.value = getUrlParam("username") ?? "";
         UIManager.appUI.roomIDInput.value = getUrlParam("room_id") ?? "";
         UIManager.appUI.passwordInput.value = getUrlParam("password", "password-INSECURE") ?? "";
+        UIManager.updateRoomHint();
     }
 
     /**
-     * Binds the logic that has to happen before and after "Initialize" button click
-     * @param signaling
-     * @constructor
+     * Binds every control on the page
      */
-    static async EnableInitButton(signaling: Signaling) {
+    static Bind(signaling: Signaling) {
+        UIManager.signaling = signaling;
+        const ui = UIManager.appUI;
+
         signaling.transport.communicator.on("disconnect", () => {
             if (signaling.joinPayload) {
-                UIManager.appUI.errorMsgLabel.innerText = RECONNECTING_MESSAGE;
+                UIManager.setState("reconnecting");
+                Status.set("connection", RECONNECTING_MESSAGE, Priority.connection, "problem");
             }
         });
         signaling.Send({type: "listRooms", payload: {}});
+        // keep the open rooms fresh while someone is choosing one
+        setInterval(() => {
+            if ((UIManager.state === "idle" || UIManager.state === "left") && !document.hidden) signaling.Send({type: "listRooms", payload: {}});
+        }, 10000);
+
+        ui.joinForm.addEventListener("submit", event => {
+            event.preventDefault();
+            void UIManager.Join();
+        });
+        ui.roomIDInput.addEventListener("input", () => UIManager.updateRoomHint());
+        ui.passwordInput.addEventListener("input", () => ui.passwordInput.removeAttribute("aria-invalid"));
+
+        ui.muteButton.addEventListener("click", () => UIManager.setMuted(!UIManager.muted));
+        document.addEventListener("keydown", event => {
+            if (event.key.toLowerCase() !== "m" || event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
+            const target = event.target as HTMLElement | null;
+            if (target?.closest("input, textarea, select, [contenteditable]")) return;
+            if (UIManager.state !== "in-room" && UIManager.state !== "reconnecting") return;
+            event.preventDefault();
+            UIManager.setMuted(!UIManager.muted);
+        });
+
+        const live = document.getElementById("voiceProcessingLive") as HTMLInputElement;
+        live.addEventListener("change", () => void UIManager.setVoiceProcessing(live.checked));
+
+        (document.getElementById("leaveRoomButton") as HTMLButtonElement).addEventListener("click", () => UIManager.Leave());
+        (document.getElementById("rejoinButton") as HTMLButtonElement).addEventListener("click", () => void UIManager.Join());
+        (document.getElementById("otherRoomButton") as HTMLButtonElement).addEventListener("click", () => {
+            UIManager.setState("idle");
+            signaling.Send({type: "listRooms", payload: {}});
+            ui.roomIDInput.focus();
+            ui.roomIDInput.select();
+        });
 
         // connection statistics are collected only when the page is opened with the "stats" parameter
         if (UIManager.collectStats) {
-            let downloadStatsButton = document.getElementById("downloadStatsButton") as HTMLButtonElement;
-            downloadStatsButton.addEventListener('click', async e => {
-                DownloadStats(signaling);
-            });
+            const downloadStatsButton = document.getElementById("downloadStatsButton") as HTMLButtonElement;
+            downloadStatsButton.addEventListener("click", () => DownloadStats(signaling));
+            downloadStatsButton.classList.remove("hidden");
             downloadStatsButton.style.display = "block";
         }
 
-        let initButton = document.getElementById("initButton") as HTMLButtonElement;
-        initButton.addEventListener('click', async e => {
-            try {
-                await this.initAudio();
-                this.EnableJoinButton(signaling);
-                initButton.style.display = "none";
-                if (UIManager.autoJoin) {
-                    (document.getElementById("joinRoomButton") as HTMLButtonElement).click();
-                }
-            } catch (err) {
-                this.appUI.errorMsgLabel.innerText = `init failed: ${(err as Error)?.message ?? err}`;
-            }
-        })
+        // sorts the people by distance every few seconds, without moving a row someone is using
+        setInterval(() => UIManager.sortPeers(), 2000);
+    }
 
-
-        initButton.style.display = "block";
+    static setState(state: PageState) {
+        UIManager.state = state;
+        document.body.dataset.state = state;
+        const button = UIManager.appUI.joinButton;
+        button.disabled = state === "joining";
+        button.textContent = state === "joining" ? "Joining…" : "Join";
+        UIManager.refreshChrome();
     }
 
     /**
-     * Initializes the user audio and its visualization
+     * The room band, people count, tab title and favicon: everything readable at a glance
+     */
+    static refreshChrome() {
+        const {state, roomName, muted} = UIManager;
+        const inRoom = state === "in-room" || state === "reconnecting";
+        const count = UIManager.peers.size + 1;
+        const channel = document.getElementById("channelName")!;
+        const shownName = state === "idle" ? "Tune in" : roomName;
+        if (channel.textContent !== shownName) channel.textContent = shownName;
+
+        const countEl = document.getElementById("peopleCount")!;
+        countEl.hidden = !inRoom;
+        document.getElementById("peopleNumber")!.textContent = String(count);
+        document.getElementById("peopleWord")!.textContent = count === 1 ? "person" : "people";
+        document.getElementById("peopleHeading")!.textContent = inRoom || state === "joining" ? "In this room" : "Open rooms";
+        document.querySelectorAll(".room-ref").forEach(el => el.textContent = roomName);
+
+        Status.set("base", baseMessage(state, roomName, UIManager.gameLinked), 0);
+
+        if (state === "idle") {
+            setTitle("Yappr");
+            setFavicon("idle");
+        } else if (state === "joining") {
+            setTitle(`Joining ${roomName}… · Yappr`);
+            setFavicon("idle");
+        } else if (state === "left") {
+            setTitle(`Left ${roomName} · Yappr`);
+            setFavicon("idle");
+        } else if (state === "reconnecting") {
+            setTitle(`Reconnecting… · ${roomName} · Yappr`);
+            setFavicon("problem");
+        } else if (UIManager.soundLocked) {
+            setTitle(`Click to hear · ${roomName} · Yappr`);
+            setFavicon("problem");
+        } else {
+            setTitle(`${muted ? "Muted" : "On air"} · ${roomName} (${count}) · Yappr`);
+            setFavicon(muted ? "muted" : "on-air");
+        }
+    }
+
+    /**
+     * Asks for the microphone (first time only) and joins the room from the form
+     */
+    static async Join() {
+        const ui = UIManager.appUI;
+        if (UIManager.state === "joining" || UIManager.state === "in-room" || UIManager.state === "reconnecting") return;
+        const previous = UIManager.state;
+        ui.roomIDInput.value = ui.roomIDInput.value.trim();
+        if (!ui.roomIDInput.value) {
+            UIManager.showFormError("Type a room name first.", ui.roomIDInput);
+            return;
+        }
+        UIManager.showFormError("");
+        UIManager.roomName = ui.roomIDInput.value;
+        UIManager.setState("joining");
+        Status.set("connection", `Joining ${UIManager.roomName}…`, Priority.connection);
+        try {
+            if (!ui.localAudioStream) await UIManager.initAudio();
+        } catch (err) {
+            Status.clear("connection");
+            UIManager.setState(previous === "left" ? "idle" : previous);
+            UIManager.showFormError(microphoneErrorText(err));
+            return;
+        }
+        RoomJoin(UIManager.signaling);
+    }
+
+    /**
+     * Joins the room filled in from the URL without waiting for the user
+     */
+    static AutoJoin() {
+        void UIManager.Join();
+    }
+
+    /**
+     * Initializes the user audio and the mic key meter
      */
     static async initAudio() {
-        const audioCtx = new AudioContext();
-        this.appUI.audioCtx = audioCtx;
-        this.ensureAudioRunning(audioCtx);
-        // voice processing is on by default - without it, anyone on speakers echoes everyone else back.
-        // Headphone users can turn it off for more natural, stereo sound.
-        const processing = (document.getElementById("voiceProcessing") as HTMLInputElement | null)?.checked ?? true;
-        const stream = await navigator.mediaDevices
-            .getUserMedia({
-                audio: {
-                    echoCancellation: processing,
-                    noiseSuppression: processing,
-                    autoGainControl: processing,
-                    // echo cancellation works on mono audio
-                    channelCount: processing ? 1 : 2,
-                    sampleRate: 48000,
-                    sampleSize: 16,
-                }
-            })
-        BindStreamAnimation(stream, audioCtx);
-        this.appUI.localAudioStream = stream;
-        (document.getElementById("voiceProcessing")?.parentElement as HTMLElement | null)?.style.setProperty("display", "none");
-        this.EnableMuteButton(stream);
+        const audioCtx = UIManager.appUI.audioCtx ?? new AudioContext();
+        UIManager.appUI.audioCtx = audioCtx;
+        UIManager.ensureAudioRunning(audioCtx);
+        const processing = (document.getElementById("voiceProcessing") as HTMLInputElement).checked;
+        (document.getElementById("voiceProcessingLive") as HTMLInputElement).checked = processing;
+        UIManager.useStream(await getMicrophone(processing));
+    }
+
+    private static useStream(stream: MediaStream) {
+        UIManager.stopMeter?.();
+        UIManager.appUI.localAudioStream = stream;
+        stream.getAudioTracks().forEach(track => track.enabled = !UIManager.muted);
+        const meter = UIManager.appUI.muteButton.querySelector(".meter") as HTMLElement;
+        UIManager.stopMeter = BindStreamAnimation(stream, UIManager.appUI.audioCtx!, meter);
+    }
+
+    private static releaseMicrophone() {
+        UIManager.stopMeter?.();
+        UIManager.stopMeter = undefined;
+        UIManager.appUI.localAudioStream?.getTracks().forEach(track => track.stop());
+        UIManager.appUI.localAudioStream = undefined;
     }
 
     /**
@@ -154,102 +247,285 @@ export class UIManager {
      */
     static ensureAudioRunning(audioCtx: AudioContext) {
         if (audioCtx.state !== "suspended") return;
-        const hint = "Click anywhere to enable sound";
-        UIManager.appUI.errorMsgLabel.innerText = hint;
-        const onClick = async (event: MouseEvent) => {
-            // autojoin clicks the buttons programmatically - only a real user click unlocks audio
+        UIManager.soundLocked = true;
+        Status.set("sound", SOUND_MESSAGE, Priority.sound, "attention");
+        UIManager.refreshChrome();
+        const onClick = async (event: MouseEvent | KeyboardEvent) => {
+            // autojoin clicks the buttons programmatically - only a real user gesture unlocks audio
             if (!event.isTrusted) return;
             document.removeEventListener("click", onClick);
+            document.removeEventListener("keydown", onClick);
             await audioCtx.resume();
-            if (UIManager.appUI.errorMsgLabel.innerText === hint) UIManager.appUI.errorMsgLabel.innerText = "";
+            UIManager.soundLocked = false;
+            Status.clear("sound");
+            UIManager.refreshChrome();
         };
         document.addEventListener("click", onClick);
+        document.addEventListener("keydown", onClick);
     }
 
     /**
-     * Initializes audio and joins the room filled in from the URL without waiting for the user
+     * Mutes the own microphone (the track stays live, it just sends silence)
      */
-    static AutoJoin() {
-        UIManager.autoJoin = true;
-        (document.getElementById("initButton") as HTMLButtonElement).click();
+    static setMuted(muted: boolean) {
+        UIManager.muted = muted;
+        UIManager.appUI.localAudioStream?.getAudioTracks().forEach(track => track.enabled = !muted);
+        const button = UIManager.appUI.muteButton;
+        button.setAttribute("aria-pressed", String(muted));
+        button.querySelector(".mic-label")!.textContent = muted ? "Muted" : "Mic on";
+        button.querySelector(".mic-hint")!.textContent = muted ? "Nobody hears you. Press M to talk" : "Press M to mute";
+        button.querySelector("use")!.setAttribute("href", muted ? "#i-mic-off" : "#i-mic");
+        UIManager.refreshChrome();
     }
 
     /**
-     * Shows the button muting the own microphone (the track stays live, it just sends silence)
+     * Switches echo cancellation / noise suppression in the middle of a call: gets a new microphone
+     * track and swaps it into every connection
      */
-    static EnableMuteButton(stream: MediaStream) {
-        const muteButton = document.getElementById("muteButton") as HTMLButtonElement;
-        const setMuted = (muted: boolean) => {
-            stream.getAudioTracks().forEach(track => track.enabled = !muted);
-            muteButton.innerText = muted ? "Unmute microphone" : "Mute microphone";
-            muteButton.classList.toggle("muted", muted);
-            UIManager.appUI.localVisualization.style.opacity = muted ? "0.3" : "1";
-        };
-        muteButton.addEventListener("click", () => setMuted(stream.getAudioTracks()[0]?.enabled ?? false));
-        muteButton.style.display = "block";
-    }
-
-    /**
-     * Updates the list of rooms from the provided roomsList
-     * @param roomsList
-     */
-    static updateRoomsList(roomsList: any) {
-        document.getElementById("rooms-list")?.replaceChildren(...roomsList.map(
-            (room: { roomID: string, numberOfUsers: number }) => {
-                let div = document.createElement("div");
-                div.innerText = `${room.roomID} : ${room.numberOfUsers} users connected`;
-                let button = document.createElement("button");
-                button.innerText = "Join room";
-                button.classList.add("menu-button");
-                button.addEventListener("click", async () => {
-                    const params = new URLSearchParams({username: UIManager.appUI.nameInput.value, room_id: room.roomID, autojoin: "true"});
-                    window.open(`${window.location.origin}/?${params}`, "_blank");
-                })
-                div.appendChild(button);
-                return div;
-            }))
-    }
-
-    /**
-     * Binds the logic for clicking the "Join" button and makes it visible
-     * @param signaling
-     * @constructor
-     */
-    static EnableJoinButton(signaling: Signaling) {
-        let joinButton = document.getElementById("joinRoomButton") as HTMLButtonElement;
-
-        // bound once - this is called again after every failed join
-        if (!this.buttonsBound) {
-            this.buttonsBound = true;
-            joinButton.addEventListener('click', e => {
-                joinButton.style.display = "none";
-                RoomJoin(signaling);
-            });
+    static async setVoiceProcessing(on: boolean) {
+        if (!UIManager.appUI.localAudioStream) return;
+        (document.getElementById("voiceProcessing") as HTMLInputElement).checked = on;
+        let stream: MediaStream;
+        try {
+            stream = await getMicrophone(on);
+        } catch (err) {
+            Status.flash(microphoneErrorText(err));
+            return;
         }
-        joinButton.style.display = "block";
+        const track = stream.getAudioTracks()[0];
+        const old = UIManager.appUI.localAudioStream;
+        UIManager.useStream(stream);
+        for (const pc of Object.values(UIManager.signaling.peerConnections)) {
+            const sender = pc.getSenders().find(s => s.track?.kind === "audio");
+            await sender?.replaceTrack(track);
+        }
+        old.getTracks().forEach(t => t.stop());
+        Status.flash(on ? "Echo cancellation on." : "Echo cancellation off. Use headphones so others don't hear an echo.");
+    }
+
+    /** The server confirmed the join */
+    static onJoined(memberCount: number) {
+        const wasReconnecting = UIManager.state === "reconnecting";
+        Status.clear("connection");
+        UIManager.showFormError("");
+        UIManager.appUI.passwordInput.removeAttribute("aria-invalid");
+        const name = UIManager.appUI.nameInput.value;
+        document.getElementById("selfName")!.textContent = name;
+        document.getElementById("selfAvatar")!.replaceChildren(createAvatar(name, UIManager.pfpUrl));
+        UIManager.setState("in-room");
+        const others = memberCount - 1;
+        if (wasReconnecting) {
+            Status.flash("Back online.");
+        } else if (others === 0) {
+            Status.flash(`You're the first one in ${UIManager.roomName}.`);
+        } else {
+            Status.flash(`You're in ${UIManager.roomName} with ${plural(others, "other person", "other people")}.`);
+        }
+    }
+
+    /** The server refused the join (or something else went wrong) */
+    static onServerError(message: string) {
+        const ui = UIManager.appUI;
+        if (UIManager.state === "in-room") {
+            Status.flash(message);
+            return;
+        }
+        if (UIManager.state === "reconnecting") {
+            UIManager.dropAllPeers();
+            Status.clear("connection");
+        }
+        UIManager.setState("idle");
+        if (message === "Invalid password") {
+            UIManager.showFormError(`Wrong password for ${UIManager.roomName}. Ask whoever started the room.`, ui.passwordInput);
+        } else {
+            UIManager.showFormError(message);
+        }
+    }
+
+    static showFormError(message: string, field?: HTMLInputElement) {
+        UIManager.appUI.errorMsgLabel.textContent = message;
+        if (field) {
+            field.setAttribute("aria-invalid", "true");
+            field.focus();
+            field.select();
+        }
     }
 
     /**
-     * binds the logic for the "Leave" button and makes it visible
-     * @param signaling
-     * @constructor
+     * Leaves the room in place: closes every connection and releases the microphone
      */
-    static EnableDisconnectButton(signaling: Signaling) {
-        let disconnectButton = document.getElementById("leaveRoomButton") as HTMLButtonElement;
+    static Leave() {
+        const signaling = UIManager.signaling;
+        signaling.joinPayload = null;
+        signaling.Send({type: "roomLeave"});
+        UIManager.dropAllPeers();
+        UIManager.releaseMicrophone();
+        Status.clear("connection");
+        Status.clear("event");
+        UIManager.setState("left");
+        signaling.Send({type: "listRooms", payload: {}});
+        (document.getElementById("rejoinButton") as HTMLButtonElement).focus();
+    }
 
-        disconnectButton.onclick = () => {
-            signaling.Send({type: "roomLeave"});
-            window.location.reload();
-        };
+    private static dropAllPeers() {
+        for (const id of Object.keys(UIManager.signaling.peerConnections)) {
+            HandleUserDisconnect(UIManager.signaling, id, false);
+        }
+    }
 
-        disconnectButton.style.display = "block";
+    /** A connection to someone started: their row appears right away, in a connecting state */
+    static addPeer(row: PeerRow) {
+        UIManager.peers.set(row.id, row);
+        UIManager.appUI.peerContainer.append(row.root);
+        if (UIManager.state === "in-room") Status.flash(`${row.username} joined.`);
+        UIManager.refreshChrome();
+    }
+
+    static removePeer(id: string, announce: boolean) {
+        const row = UIManager.peers.get(id);
+        UIManager.peers.delete(id);
+        document.getElementById("peerContainer-" + id)?.remove();
+        if (row && announce && UIManager.state === "in-room") Status.flash(`${row.username} left.`);
+        UIManager.refreshChrome();
+    }
+
+    private static sortPeers() {
+        const list = UIManager.appUI.peerContainer;
+        if (UIManager.peers.size < 2 || list.contains(document.activeElement)) return;
+        const rows = [...UIManager.peers.values()];
+        const sorted = [...rows].sort((a, b) => a.distance - b.distance);
+        const current = Array.from(list.children);
+        if (sorted.every((row, i) => current[i] === row.root)) return;
+        list.append(...sorted.map(row => row.root));
+    }
+
+    static setGameLinked(linked: boolean) {
+        if (linked === UIManager.gameLinked) return;
+        const wasLinked = UIManager.gameLinked;
+        UIManager.gameLinked = linked;
+        const chip = document.getElementById("gameLink")!;
+        chip.dataset.linked = String(linked);
+        document.getElementById("gameLinkText")!.textContent = linked ? "Game linked" : "No game linked";
+        chip.title = linked
+            ? "Voices come from where people stand in the game"
+            : "Everyone plays at full volume until the game connects";
+        UIManager.refreshChrome();
+        if (wasLinked && !linked && UIManager.state === "in-room") {
+            Status.flash("Lost the link to your game. Everyone plays at full volume until it's back.");
+        }
+    }
+
+    /**
+     * Updates the list of open rooms
+     */
+    static updateRoomsList(roomsList: OpenRoom[]) {
+        UIManager.openRooms = roomsList;
+        const list = document.getElementById("rooms-list")!;
+        list.replaceChildren(...roomsList.map(room => {
+            const li = document.createElement("li");
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "room-row";
+            const name = document.createElement("span");
+            name.className = "room-name";
+            name.textContent = room.roomID;
+            const people = document.createElement("span");
+            people.className = "room-people";
+            people.textContent = plural(room.numberOfUsers, "person", "people");
+            const go = document.createElement("span");
+            go.className = "room-go";
+            go.textContent = "Join";
+            go.setAttribute("aria-hidden", "true");
+            button.setAttribute("aria-label", `Join ${room.roomID}, ${people.textContent}`);
+            button.append(name, people, go);
+            button.addEventListener("click", () => {
+                const ui = UIManager.appUI;
+                ui.roomIDInput.value = room.roomID;
+                ui.passwordInput.value = "";
+                UIManager.updateRoomHint();
+                if (!ui.nameInput.value.trim()) {
+                    UIManager.showFormError("Type your name, then press Join.", ui.nameInput);
+                    return;
+                }
+                void UIManager.Join();
+            });
+            li.append(button);
+            return li;
+        }));
+        UIManager.updateRoomHint();
+    }
+
+    /** Tells, while typing, whether the room exists - a typo would silently start an empty room */
+    static updateRoomHint() {
+        const ui = UIManager.appUI;
+        const name = ui.roomIDInput.value.trim();
+        const room = UIManager.openRooms.find(r => r.roomID === name);
+        ui.roomIDInput.removeAttribute("aria-invalid");
+        if (!name) {
+            ui.roomHint.textContent = ROOM_HINT;
+            delete ui.roomHint.dataset.tone;
+        } else if (room) {
+            ui.roomHint.textContent = `${plural(room.numberOfUsers, "person", "people")} in this room now.`;
+            delete ui.roomHint.dataset.tone;
+        } else {
+            ui.roomHint.textContent = "No open room with this name. Joining starts a new one, unless it has a password.";
+            ui.roomHint.dataset.tone = "new";
+        }
+    }
+}
+
+/** What the status strip says when nothing more important is going on */
+function baseMessage(state: PageState, room: string, gameLinked: boolean): string {
+    switch (state) {
+        case "idle":
+            return "Voice chat that follows your game: the closer people are, the louder they sound.";
+        case "left":
+            return `You left ${room}.`;
+        case "in-room":
+        case "reconnecting":
+            return gameLinked
+                ? "Voices come from where people stand in your game."
+                : "No game linked, so everyone plays at full volume.";
+        default:
+            return "";
+    }
+}
+
+function getMicrophone(processing: boolean) {
+    // voice processing is on by default - without it, anyone on speakers echoes everyone else back.
+    // Headphone users can turn it off for more natural, stereo sound.
+    return navigator.mediaDevices.getUserMedia({
+        audio: {
+            echoCancellation: processing,
+            noiseSuppression: processing,
+            autoGainControl: processing,
+            // echo cancellation works on mono audio
+            channelCount: processing ? 1 : 2,
+            sampleRate: 48000,
+            sampleSize: 16,
+        }
+    });
+}
+
+function microphoneErrorText(err: unknown): string {
+    const name = (err as Error)?.name;
+    switch (name) {
+        case "NotAllowedError":
+        case "SecurityError":
+            return "Yappr isn't allowed to use your microphone. Click the microphone or lock icon in the address bar, allow it, then press Join again.";
+        case "NotFoundError":
+        case "OverconstrainedError":
+            return "No microphone found. Plug one in, then press Join again.";
+        case "NotReadableError":
+        case "AbortError":
+            return "Your microphone is busy or not responding. Close other apps using it, then press Join again.";
+        default:
+            return `Couldn't start your microphone (${(err as Error)?.message ?? err}). Press Join to try again.`;
     }
 }
 
 /**
  * Downloads all the stats collected in signaling
- * @param signaling
- * @constructor
  */
 function DownloadStats(signaling: Signaling) {
     const jsonString = JSON.stringify(signaling.peerStats, null, 2);
@@ -266,66 +542,11 @@ function DownloadStats(signaling: Signaling) {
     URL.revokeObjectURL(url);
 }
 
-
-export function CreatePeerUI(id: string, pfpUrl: string, username: string): [HTMLAudioElement, HTMLCanvasElement] {
-    const peerContainer = document.createElement("div");
-    peerContainer.classList.add("roomBound");
-    peerContainer.style.position = "relative";
-    peerContainer.id = "peerContainer-" + id;
-    const peerVisualizationContainer = document.createElement("div");
-    peerVisualizationContainer.style.position = "relative";
-    const remoteVideo = document.createElement("canvas");
-    remoteVideo.width = 128;
-    remoteVideo.height = 128;
-    remoteVideo.style.display = "block";
-
-    const remoteAudio: HTMLAudioElement = document.createElement("audio");
-
-    remoteVideo.id = "remoteVideo-" + id;
-    remoteVideo.classList.add("roomBound");
-    remoteAudio.id = "remoteAudio-" + id;
-
-    remoteAudio.autoplay = true;
-    remoteAudio.muted = false;
-    remoteAudio.classList.add("roomBound");
-
-    let pfp: HTMLImageElement | SVGSVGElement;
-    if (pfpUrl != "" && pfpUrl != undefined) {
-        pfp = document.createElement("img");
-        pfp.classList.add("pfp");
-        pfp.height = 64;
-        pfp.width = 64;
-        pfp.src = pfpUrl;
-    } else {
-        pfp = document.createElementNS(
-            "http://www.w3.org/2000/svg",
-            "svg"
-        );
-
-        pfp.classList.add("pfp");
-        pfp.setAttribute("width", "70");
-        pfp.setAttribute("height", "70");
-
-        pfp.style.borderRadius = "50%";
-        pfp.style.overflow = "hidden";
-    }
-
-    const latency = document.createElement("div");
-    latency.id = "latency-" + id;
-    latency.innerText = username;
-    latency.style.textAlign = "center";
-    latency.classList.add("latency");
-
-
-    if (UIManager.appUI.peerContainer) {
-        peerVisualizationContainer.append(remoteAudio, remoteVideo);
-        if (pfpUrl == "" || pfpUrl == undefined) jdenticon.update(pfp, username);
-        peerVisualizationContainer.append(pfp);
-        peerContainer.append(peerVisualizationContainer);
-        peerContainer.append(latency);
-        UIManager.appUI.peerContainer.appendChild(peerContainer);
-    }
-
-    return [remoteAudio, remoteVideo];
-
+/**
+ * Creates and shows the row of a newly connecting peer
+ */
+export function CreatePeerUI(id: string, pfpUrl: string, username: string): PeerRow {
+    const row = new PeerRow(id, username, pfpUrl);
+    UIManager.addPeer(row);
+    return row;
 }

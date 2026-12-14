@@ -13,16 +13,17 @@ UIManager.Initialize();
 
 // the token is (re)sent to the game every time the positions websocket (re)connects
 const clientPositions = new ClientPositions(getUrlParam("websocket_address") ?? "ws://localhost:4242", getUrlParam("user_token"));
+clientPositions.onLinkChange = linked => UIManager.setGameLinked(linked);
 
 const signaling = new Signaling(io(ServerConfig.url, {
     transports: ['websocket', 'polling'],
     withCredentials: true,
 }), clientPositions);
 
-await UIManager.EnableInitButton(signaling);
+UIManager.Bind(signaling);
 UIManager.PrefillFieldsFromUrl();
 
-// "autojoin" (any value except "false"/"0") joins the room right away - used by game integrations and the room list
+// "autojoin" (any value except "false"/"0") joins the room right away - used by game integrations
 const autoJoin = getUrlParam("autojoin");
 if (autoJoin !== null && autoJoin !== "false" && autoJoin !== "0") {
     UIManager.AutoJoin();

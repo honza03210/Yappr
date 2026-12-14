@@ -110,7 +110,7 @@ export function InitPeerConnection(signaling: Signaling, id: string, offer: bool
     });
     signaling.clientPositions.SendServerEvent(`PLAYER_JOIN;${username};${id}`);
     try {
-        let [remoteAudio, remoteVideo] = CreatePeerUI(id, pfpUrl, username);
+        const row = CreatePeerUI(id, pfpUrl, username);
         let stream = UIManager.appUI.localAudioStream!
 
         stream.getTracks().forEach(track => {
@@ -140,14 +140,18 @@ export function InitPeerConnection(signaling: Signaling, id: string, offer: bool
         };
 
         peerConnection.oniceconnectionstatechange = () => {
-            console.log(`ICE connection to ${id}: ${peerConnection.iceConnectionState}`);
+            const state = peerConnection.iceConnectionState;
+            console.log(`ICE connection to ${id}: ${state}`);
+            if (state === "connected" || state === "completed") row.setConnection("live");
+            else if (state === "disconnected") row.setConnection("reconnecting");
+            else if (state === "failed") row.setConnection("failed");
         };
         if (offer) {
             peerConnection.EnableIceRestart(signaling, id);
         }
 
         peerConnection.ontrack = ev => {
-            HandleNewReceivedStream(ev.streams[0], remoteAudio, remoteVideo, id, signaling);
+            HandleNewReceivedStream(ev.streams[0], row, id, signaling);
         };
 
         if (UIManager.collectStats) {

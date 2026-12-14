@@ -2,63 +2,122 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="referrer" content="no-referrer">
+    <meta name="color-scheme" content="dark">
+    <meta name="theme-color" content="#141619">
     <title>Yappr</title>
-    <script type="module" src="/src/main.ts"></script>
+    <link rel="icon" id="favicon" href="data:,">
+    <link rel="preload" href="/fonts/barlow-condensed-800-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="/fonts/barlow-500-latin.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="/src/style.css">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:ital,opsz,wght@0,14..32,100..900;1,14..32,100..900&display=swap" rel="stylesheet">
+    <script type="module" src="/src/main.ts"></script>
 </head>
-<body>
-<div id="container">
-    <table class="main-menu-table">
-        <tr>
-            <td>
-                <div id="rooms-list-menu" class="menu menu-padding flex-column">
-                        <label for="roomID">Rooms</label>
-                    <div id="rooms-list" class="menu flex-column fill-height align-top">
+<body data-state="idle">
+<svg class="icon-sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/></symbol>
+    <symbol id="i-mic-off" viewBox="0 0 24 24"><path d="M15 9.5V6a3 3 0 0 0-5.7-1.3M9 9v2a3 3 0 0 0 4.8 2.4M19 11a7 7 0 0 1-1.2 3.9M5 11a7 7 0 0 0 10.8 5.9M12 18v3M8 21h8M3 3l18 18"/></symbol>
+    <symbol id="i-speaker" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4zM16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></symbol>
+    <symbol id="i-speaker-off" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4zM17 9l5 6M22 9l-5 6"/></symbol>
+    <symbol id="i-leave" viewBox="0 0 24 24"><path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
+</svg>
 
-                    </div>
-                </div>
-            </td>
-            <td>
-                <div id="main-menu" class="menu menu-padding center-div flex-column">
-                <div id="audio-menu" class="menu menu-padding center-div flex-column rounded" style="display: none">
-                    <canvas id="localVisualization"></canvas>
-                    <audio id="localAudio" autoplay muted></audio>
-                </div>
-                <div style="display: flex; flex-direction: column">
-                        <label for="name">Username</label><input type="text" id="name" maxlength="32"/>
-                        <label for="roomID">Room Name</label><input type="text" id="roomID" maxlength="64"/>
-                        <label for="password">Password</label><input type="password" id="password" maxlength="128"/>
-                        <label class="checkbox-label" title="Turn off only when using headphones - gives more natural sound, but speakers will cause echo for everyone else">
-                            <input type="checkbox" id="voiceProcessing" checked/> Echo cancellation &amp; noise suppression
-                        </label>
-                        <div id="errorMsg"></div>
-                        <button id="downloadStatsButton" class="menu-button hidden">Download Statistics</button>
-                        <button id="initButton" class="menu-button">Initialize</button>
-                        <button id="muteButton" class="menu-button hidden">Mute microphone</button>
-                        <button id="joinRoomButton" class="menu-button hidden">Join</button>
-                        <button id="leaveRoomButton" class="menu-button hidden">Leave</button>
-                    </div>
-                </div>
-            </td>
-            <td>
-            </td>
-        </tr>
-    </table>
-    <table class="peer-container-table">
-        <tr>
-            <td></td>
-            <td>
-                <div id="peerContainerMenu" class="menu menu-padding center-div flex-column">
-                    <div id="peerContainer" class="center-div flex-row" style="width: 100%"></div>
-                </div>
-            </td>
-            <td></td>
-        </tr>
-    </table>
-</div>
+<header class="band">
+    <div class="band-title">
+        <h1 id="channelName">Tune in</h1>
+        <p class="band-count" id="peopleCount" hidden><b id="peopleNumber">1</b> <span id="peopleWord">person</span> here</p>
+    </div>
+    <div class="band-meta">
+        <span class="wordmark">Yappr</span>
+        <span class="chip" id="gameLink" data-linked="false">
+            <svg class="icon" aria-hidden="true"><use href="#i-link"/></svg>
+            <span id="gameLinkText">No game linked</span>
+        </span>
+    </div>
+</header>
+
+<div class="status" id="statusLine" role="status" aria-live="polite"></div>
+
+<main class="body">
+    <section class="people" aria-labelledby="peopleHeading">
+        <h2 class="section-label" id="peopleHeading">Open rooms</h2>
+
+        <div class="pre-join">
+            <ul class="rooms" id="rooms-list"></ul>
+            <p class="empty" id="roomsEmpty">No open rooms right now. Type a name on the right to start one; rooms with a password never show up here.</p>
+        </div>
+
+        <div class="in-room">
+            <ul class="peers" id="peerContainer"></ul>
+            <div class="empty" id="peersEmpty">
+                <p class="empty-title">Nobody else here yet</p>
+                <p>Anyone who joins <b class="room-ref"></b> shows up here. Rows are sorted by how close people are in your game.</p>
+            </div>
+        </div>
+    </section>
+
+    <aside class="side">
+        <form class="join" id="joinForm" novalidate>
+            <h2 class="section-label">Join a room</h2>
+            <label class="field">
+                <span>Your name</span>
+                <input type="text" id="name" maxlength="32" autocomplete="nickname" spellcheck="false" placeholder="How others see you">
+            </label>
+            <label class="field">
+                <span>Room</span>
+                <input type="text" id="roomID" maxlength="64" autocomplete="off" spellcheck="false" required>
+                <small class="field-hint" id="roomHint">Same name as your friends. A new name starts a new room.</small>
+            </label>
+            <label class="field">
+                <span>Password <em>optional</em></span>
+                <input type="password" id="password" maxlength="128" autocomplete="off">
+                <small class="field-hint">Set by whoever starts the room. Rooms with a password aren't listed.</small>
+            </label>
+            <label class="check">
+                <input type="checkbox" id="voiceProcessing" checked>
+                <span>Echo cancellation
+                    <small>Leave on unless everyone uses headphones; speakers would echo for others.</small>
+                </span>
+            </label>
+            <p class="error" id="errorMsg" role="alert"></p>
+            <button type="submit" id="joinRoomButton" class="key-primary">Join</button>
+            <p class="fine">Your browser will ask to use your microphone.</p>
+        </form>
+
+        <section class="you" aria-label="Your microphone">
+            <div class="you-id">
+                <span class="avatar" id="selfAvatar"></span>
+                <span><span class="you-name" id="selfName"></span><span class="you-sub">You</span></span>
+            </div>
+            <button type="button" id="muteButton" class="mic-key" aria-pressed="false" aria-keyshortcuts="M">
+                <span class="mic-icon"><svg class="icon"><use href="#i-mic"/></svg></span>
+                <span class="mic-label">Mic on</span>
+                <span class="mic-hint">Press M to mute</span>
+                <span class="meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+            </button>
+            <label class="check">
+                <input type="checkbox" id="voiceProcessingLive" checked>
+                <span>Echo cancellation
+                    <small>Turn off only with headphones.</small>
+                </span>
+            </label>
+            <div class="you-actions">
+                <button type="button" id="downloadStatsButton" class="quiet hidden">Download statistics</button>
+                <button type="button" id="leaveRoomButton" class="leave">
+                    <svg class="icon" aria-hidden="true"><use href="#i-leave"/></svg> Leave room
+                </button>
+            </div>
+        </section>
+
+        <section class="left-room">
+            <h2 class="section-label">You left the room</h2>
+            <p>Your microphone is off. Nobody can hear you.</p>
+            <button type="button" id="rejoinButton" class="key-primary">Rejoin</button>
+            <button type="button" id="otherRoomButton" class="quiet">Join a different room</button>
+        </section>
+    </aside>
+</main>
+<audio id="localAudio" muted hidden></audio>
 </body>
 </html>

@@ -103,7 +103,7 @@ export async function handleJoin(state: RoomState, socket: Socket, data: unknown
         await socket.join(roomId);
 
         socket.broadcast.to(roomId).emit("PeerJoined", {id: socket.id, username: name, pfpUrl});
-        socket.emit("roomConnected", {selfID: socket.id, roomID: roomId});
+        socket.emit("roomConnected", {selfID: socket.id, roomID: roomId, memberCount: room.members.size});
         await sendUserCredentials(socket, name);
         setTimeout(() => listUserIDs(state, socket, roomId), 5000);
     } catch (err) {

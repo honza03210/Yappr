@@ -1,5 +1,6 @@
 import type {Signaling} from "./signaling";
-import {RECONNECTING_MESSAGE, UIManager} from "../ui/ui-manager";
+import {UIManager} from "../ui/ui-manager";
+import {Priority, Status} from "../ui/status";
 import {HandleUserDisconnect, useQueuedCandidates} from "./handlers";
 import {InitPeerConnection} from "../audio/peer-connection";
 
@@ -11,24 +12,21 @@ type EventHandler = (signaling: Signaling, data: any) => void | Promise<void>;
 const eventHandlers: { [name: string]: EventHandler } = {
     connected: (signaling) => {
         console.log("Successfully connected to the signaling server");
-        if (UIManager.appUI.errorMsgLabel.innerText === RECONNECTING_MESSAGE) {
-            UIManager.appUI.errorMsgLabel.innerText = "";
-        }
         // reconnected after losing the signaling server: the server gave us a new id and forgot us,
         // so drop the old peer connections and rejoin - the peers reconnect to the new id
         if (signaling.joinPayload) {
             console.log("Rejoining the room after reconnecting to the signaling server");
             for (const id of Object.keys(signaling.peerConnections)) {
-                HandleUserDisconnect(signaling, id);
+                HandleUserDisconnect(signaling, id, false);
             }
+            Status.set("connection", "Reconnected to the server, rejoining the room…", Priority.connection, "problem");
             signaling.IceCandidateQueue = {};
             signaling.Send({type: "join", payload: signaling.joinPayload});
         }
     },
 
-    roomConnected: (signaling) => {
-        UIManager.inRoom = true;
-        UIManager.EnableDisconnectButton(signaling);
+    roomConnected: (_, data) => {
+        UIManager.onJoined(Number(data?.memberCount) || 1);
     },
 
     userDisconnected: (signaling, data) => {
@@ -37,14 +35,13 @@ const eventHandlers: { [name: string]: EventHandler } = {
 
     error: (signaling, data) => {
         console.error("Error: " + data.message);
-        UIManager.appUI.errorMsgLabel.innerText = data.message;
         // a failed (re)join must not be retried automatically
-        signaling.joinPayload = null;
-        UIManager.EnableJoinButton(signaling);
+        if (UIManager.state !== "in-room") signaling.joinPayload = null;
+        UIManager.onServerError(String(data?.message ?? "Something went wrong"));
     },
 
     listRooms: (_, data) => {
-        UIManager.updateRoomsList(data.roomsList);
+        UIManager.updateRoomsList(Array.isArray(data?.roomsList) ? data.roomsList : []);
     },
 
     getCandidate: async (signaling, data) => {
