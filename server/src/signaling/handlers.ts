@@ -1,4 +1,4 @@
-import type {Server, Socket} from "socket.io";
+import type {YapprServer as Server, YapprSocket as Socket} from "./types.js";
 import argon2id from "argon2";
 import {type Room, roomKey, RoomState} from "./state.js";
 import {sendUserCredentials} from "./credentials.js";

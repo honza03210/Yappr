@@ -19,7 +19,7 @@ export function RoomJoin(signaling: Signaling) {
         password: UIManager.appUI.passwordInput.value,
         pfpUrl: UIManager.pfpUrl
     };
-    signaling.Send({payload: signaling.joinPayload, type: "join"});
+    signaling.Send("join", signaling.joinPayload);
 }
 
 

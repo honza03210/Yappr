@@ -1,5 +1,6 @@
 import type {Server as HttpServer} from "http";
 import {Server} from "socket.io";
+import type {YapprServer} from "./types.js";
 import {allowedOrigins, isOriginAllowed} from "../allowed-origins.js";
 import {RoomState} from "./state.js";
 import {
@@ -27,7 +28,7 @@ const MAX_DROPPED_EVENTS = 200;
  * Binds all the needed events for basic signaling.
  */
 export function signaling(server: HttpServer) {
-    const io = new Server(server, {
+    const io: YapprServer = new Server(server, {
         cors: {
             origin: allowedOrigins,
             methods: ["GET", "POST"],

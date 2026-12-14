@@ -1,4 +1,4 @@
-import type {Socket} from "socket.io";
+import type {YapprSocket as Socket} from "./types.js";
 
 export type RoomMember = { username: string, pfpUrl: string };
 

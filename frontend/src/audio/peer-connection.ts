@@ -3,6 +3,7 @@ import {CreatePeerUI, UIManager} from "../ui/ui-manager";
 import {BindPositionsChannel} from "./data-channels";
 import {StatSample} from "./stat-sample";
 import {HandleNewReceivedStream} from "./stream-handling";
+import type {IceCandidate, SessionDescription} from "../../../shared/protocol";
 
 /**
  * Class taking care of the connection between the peers - used to abstract Offer/Answer exchange
@@ -15,7 +16,7 @@ export class PeerConnection extends RTCPeerConnection {
         try {
             const sdp = await this.createOffer({offerToReceiveAudio: true, offerToReceiveVideo: false, iceRestart});
             await this.setLocalDescription(sdp);
-            signaling.Send({type: "offer", payload: {dest: destID, sdp: sdp, pfpUrl: UIManager.pfpUrl}});
+            signaling.Send("offer", {dest: destID, sdp: sdp as SessionDescription});
         } catch (error) {
             console.error(error);
         }
@@ -24,12 +25,12 @@ export class PeerConnection extends RTCPeerConnection {
     /**
      * Answers an offer - both the initial one and later renegotiations (ICE restarts)
      */
-    async CreateAnswer(signaling: Signaling, sdp: string | RTCSessionDescription, destID: string) {
+    async CreateAnswer(signaling: Signaling, sdp: RTCSessionDescriptionInit, destID: string) {
         try {
-            await this.setRemoteDescription(<RTCSessionDescriptionInit>sdp);
+            await this.setRemoteDescription(sdp);
             const answer = await this.createAnswer();
             await this.setLocalDescription(answer);
-            signaling.Send({type: "answer", payload: {dest: destID, sdp: answer}});
+            signaling.Send("answer", {dest: destID, sdp: answer as SessionDescription});
         } catch (error) {
             console.error(error);
         }
@@ -131,11 +132,7 @@ export function InitPeerConnection(signaling: Signaling, id: string, offer: bool
 
         peerConnection.onicecandidate = e => {
             if (e.candidate === null) return;
-            signaling.Send({
-                payload: {
-                    dest: id, candidate: e.candidate
-                }, type: "candidate"
-            })
+            signaling.Send("candidate", {dest: id, candidate: e.candidate.toJSON() as IceCandidate});
         };
 
         peerConnection.oniceconnectionstatechange = () => {

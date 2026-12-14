@@ -89,24 +89,24 @@ export class UIManager {
         UIManager.signaling = signaling;
         const ui = UIManager.appUI;
 
-        signaling.transport.communicator.on("disconnect", () => {
+        signaling.socket.on("disconnect", () => {
             if (signaling.joinPayload) {
                 UIManager.setState("reconnecting");
                 Status.set("connection", RECONNECTING_MESSAGE, Priority.connection, "problem");
             }
         });
         // the server can't be reached at all (down, offline, blocked): say so instead of waiting silently
-        const socket = signaling.transport.communicator;
+        const socket = signaling.socket;
         socket.on("connect_error", () => {
             if (!Status.has("connection")) {
                 Status.set("server", "Can't reach the Yappr server. Retrying…", Priority.connection, "problem");
             }
         });
         socket.on("connect", () => Status.clear("server"));
-        signaling.Send({type: "listRooms", payload: {}});
+        signaling.Send("listRooms");
         // keep the open rooms fresh while someone is choosing one
         setInterval(() => {
-            if ((UIManager.state === "idle" || UIManager.state === "left") && !document.hidden) signaling.Send({type: "listRooms", payload: {}});
+            if ((UIManager.state === "idle" || UIManager.state === "left") && !document.hidden) signaling.Send("listRooms");
         }, 10000);
 
         ui.joinForm.addEventListener("submit", event => {
@@ -146,7 +146,7 @@ export class UIManager {
         (document.getElementById("otherRoomButton") as HTMLButtonElement).addEventListener("click", () => {
             UIManager.clearJoinFailure();
             UIManager.setState("idle");
-            signaling.Send({type: "listRooms", payload: {}});
+            signaling.Send("listRooms");
             ui.roomIDInput.focus();
             ui.roomIDInput.select();
         });
@@ -401,7 +401,7 @@ export class UIManager {
         // the user cancelled while the server was still letting them in: leave again right away
         if (UIManager.state !== "joining" && UIManager.state !== "reconnecting") {
             UIManager.joinCancelled = false;
-            UIManager.signaling.Send({type: "roomLeave"});
+            UIManager.signaling.Send("roomLeave");
             return;
         }
         // the server ignores case in room names and answers with the room's own spelling
@@ -485,13 +485,13 @@ export class UIManager {
     static Leave() {
         const signaling = UIManager.signaling;
         signaling.joinPayload = null;
-        signaling.Send({type: "roomLeave"});
+        signaling.Send("roomLeave");
         UIManager.dropAllPeers();
         UIManager.releaseMicrophone();
         Status.clear("connection");
         Status.clear("event");
         UIManager.setState("left");
-        signaling.Send({type: "listRooms", payload: {}});
+        signaling.Send("listRooms");
         (document.getElementById("rejoinButton") as HTMLButtonElement).focus();
     }
 

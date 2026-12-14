@@ -1,4 +1,4 @@
-import type {Socket} from "socket.io";
+import type {IceServer, YapprSocket as Socket} from "./types.js";
 import {IceServers} from "../ice-server-array.js";
 
 /**
@@ -15,7 +15,6 @@ import {IceServers} from "../ice-server-array.js";
  * One credential set is cached and shared, so the provider API is called rarely.
  */
 
-type IceServer = { urls: string | string[], username?: string, credential?: string };
 
 // credentials are valid for 48h (Cloudflare's maximum) and refreshed once less than 24h remain,
 // so every client gets credentials valid for at least 24h - longer than any realistic session

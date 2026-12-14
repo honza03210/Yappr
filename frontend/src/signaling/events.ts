@@ -4,12 +4,16 @@ import {Priority, Status} from "../ui/status";
 import {HandleUserDisconnect, useQueuedCandidates} from "./handlers";
 import {InitPeerConnection} from "../audio/peer-connection";
 
-type EventHandler = (signaling: Signaling, data: any) => void | Promise<void>;
+import type {ServerToClientEvents} from "../../../shared/protocol";
+
+type Handlers = {
+    [E in keyof ServerToClientEvents]: (signaling: Signaling, ...args: Parameters<ServerToClientEvents[E]>) => void | Promise<void>
+};
 
 /**
- * The handlers of events signaling may receive
+ * The handlers of every event the signaling server sends
  */
-const eventHandlers: { [name: string]: EventHandler } = {
+const eventHandlers: Handlers = {
     connected: (signaling) => {
         console.log("Successfully connected to the signaling server");
         // reconnected after losing the signaling server: the server gave us a new id and forgot us,
@@ -21,12 +25,12 @@ const eventHandlers: { [name: string]: EventHandler } = {
             }
             Status.set("connection", "Reconnected to the server, rejoining the room…", Priority.connection, "problem");
             signaling.IceCandidateQueue = {};
-            signaling.Send({type: "join", payload: signaling.joinPayload});
+            signaling.Send("join", signaling.joinPayload);
         }
     },
 
     roomConnected: (_, data) => {
-        UIManager.onJoined(Number(data?.memberCount) || 1, typeof data?.roomID === "string" ? data.roomID : undefined);
+        UIManager.onJoined(data.memberCount || 1, data.roomID);
     },
 
     userDisconnected: (signaling, data) => {
@@ -37,7 +41,7 @@ const eventHandlers: { [name: string]: EventHandler } = {
         console.error("Error: " + data.message);
         // a failed (re)join must not be retried automatically
         if (UIManager.state !== "in-room") signaling.joinPayload = null;
-        UIManager.onServerError(String(data?.message ?? "Something went wrong"));
+        UIManager.onServerError(data?.message ?? "Something went wrong");
     },
 
     listRooms: (_, data) => {
@@ -60,6 +64,10 @@ const eventHandlers: { [name: string]: EventHandler } = {
 
     listUsers: () => {
         // periodic list of the room's members - not needed, failed connections recover with ICE restarts
+    },
+
+    getAnswerAck: () => {
+        // not used by this client
     },
 
     getOffer: async (signaling, data) => {
@@ -105,20 +113,16 @@ const eventHandlers: { [name: string]: EventHandler } = {
 };
 
 /**
- * Dispatches the corresponding signaling event
- * @param signaling
- * @param eventName
- * @param eventData
+ * Binds every handler to the signaling socket. A failing handler is logged and never breaks the others.
  */
-export async function dispatchSignalingEvent(signaling: Signaling, eventName: string, eventData: any) {
-    const handler = eventHandlers[eventName];
-    if (!handler) {
-        console.error("Undefined message received: ", eventName, eventData);
-        return;
-    }
-    try {
-        await handler(signaling, eventData);
-    } catch (e) {
-        console.error(`handling signaling event ${eventName} failed:`, e);
+export function bindSignalingEvents(signaling: Signaling) {
+    for (const [name, handler] of Object.entries(eventHandlers) as [keyof ServerToClientEvents, (signaling: Signaling, data?: unknown) => void | Promise<void>][]) {
+        signaling.socket.on(name, (async (data?: unknown) => {
+            try {
+                await handler(signaling, data);
+            } catch (e) {
+                console.error(`handling signaling event ${name} failed:`, e);
+            }
+        }) as never);
     }
 }

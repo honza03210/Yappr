@@ -2,20 +2,22 @@ import {Socket} from "socket.io-client";
 import {PeerConnection} from "../audio/peer-connection";
 import {ClientPositions, Position} from "../position/client-positions";
 import {StatSample} from "../audio/stat-sample";
-import {SignalingMessage, SignalingTransport} from "./transport";
-import {dispatchSignalingEvent} from "./events";
+import {bindSignalingEvents} from "./events";
+import type {ClientToServerEvents, JoinRequest, ServerToClientEvents} from "../../../shared/protocol";
+
+export type SignalingSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
 /** ICE candidates received before the peer connection was ready for them */
 export type CandidateQueue = { [peerId: string]: { popped: boolean, queue: { candidate: RTCIceCandidateInit }[] } };
 
-export type JoinPayload = { roomId: string, name: string, password: string, pfpUrl: string };
+export type JoinPayload = JoinRequest;
 
 /**
  * The client's session: connection to the signaling server plus all state about the room and its peers
  */
 export class Signaling {
     IceServers: RTCIceServer[] = [];
-    readonly transport: SignalingTransport;
+    readonly socket: SignalingSocket;
     IceCandidateQueue: CandidateQueue = {};
     readonly peerConnections: { [peerId: string]: PeerConnection } = {};
     readonly peerPositions: { [peerId: string]: Position } = {};
@@ -28,20 +30,20 @@ export class Signaling {
     private resolveCredentials!: () => void;
 
     /**
-     * @param communicator connection to the signaling server
+     * @param socket connection to the signaling server
      * @param clientPositions the local player's position source (the game)
      */
-    constructor(communicator: Socket, readonly clientPositions: ClientPositions) {
-        this.transport = new SignalingTransport(communicator);
+    constructor(socket: SignalingSocket, readonly clientPositions: ClientPositions) {
+        this.socket = socket;
         this.credentialsReady = new Promise(r => this.resolveCredentials = r);
-        this.transport.bindEvents((name, data) => dispatchSignalingEvent(this, name, data));
+        bindSignalingEvents(this);
     }
 
     /**
-     * Sends the message to the signaling server
+     * Sends an event to the signaling server
      */
-    Send(message: SignalingMessage) {
-        this.transport.send(message);
+    Send<E extends keyof ClientToServerEvents>(event: E, ...args: Parameters<ClientToServerEvents[E]>) {
+        this.socket.emit(event, ...args);
     }
 
     /**
@@ -69,7 +71,7 @@ export class Signaling {
      * Closes the connection to the signaling server
      */
     Close() {
-        this.transport.close();
+        this.socket.close();
     }
 
     /**
