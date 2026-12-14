@@ -41,6 +41,9 @@ Everything is optional and set through environment files (both gitignored):
 - ```server/.env``` (template ```server/.env.example```) - ```PORT``` (default 3001), ```ALLOWED_ORIGINS``` and the TURN provider.
 - ```frontend/.env``` (template ```frontend/.env.example```) - ```VITE_SIGNALING_URL```, only when the frontend is hosted somewhere else than the signaling server. By default the page connects to the server it was loaded from; in development the Vite dev server (port 5173) proxies signaling to the local server.
 
+### Room size
+Audio is sent peer-to-peer: every player sends their voice directly to every other player in the room (full mesh). That needs no media server, but each player's upload and CPU usage grow with the room size, so rooms are capped at 16 people by default (```MAX_ROOM_SIZE``` in ```server/.env```). Beyond roughly 15-20 people a media server (SFU) would be needed, e.g. [Cloudflare Realtime SFU](https://developers.cloudflare.com/realtime/sfu/), which shares the free 1000 GB/month with Cloudflare TURN.
+
 ### Websocket position stream formatting
 Parsing of the messages is done in ```./frontend/src/position/client-positions.ts```.
 
