@@ -115,7 +115,6 @@ export async function InitPeerConnection(signaling: Signaling, id: string, peerC
         iceServers: signaling.IceServers,
         iceTransportPolicy: "all"
     });
-    signaling.peerRunningIntervals[id] = [];
     clientPositions.SendServerEvent(`PLAYER_JOIN;${username};${id}`);
     try {
         let [remoteAudio, remoteVideo] = CreatePeerUI(id, pfpUrl, username);
@@ -128,12 +127,12 @@ export async function InitPeerConnection(signaling: Signaling, id: string, peerC
         // Positions data stream init.
         if (offer) {
             let dc = peerConnection.createDataChannel("positions", {ordered: false, maxRetransmits: 0});
-            BindPositionsChannel(dc, id, clientPositions, peerPositions);
+            BindPositionsChannel(dc, id, clientPositions, peerPositions, signaling);
         } else {
             peerConnection.ondatachannel = (e) => {
                 if (e.channel.label == "positions") {
                     let dc = e.channel;
-                    BindPositionsChannel(dc, id, clientPositions, peerPositions);
+                    BindPositionsChannel(dc, id, clientPositions, peerPositions, signaling);
                 }
             };
         }
@@ -202,5 +201,5 @@ function InitStatsInterval(signaling: Signaling, peerConnection: PeerConnection,
             console.error(e);
         }
     }, 1000);
-    signaling.peerRunningIntervals[id].push(statsInterval);
+    signaling.addPeerCleanup(id, () => clearInterval(statsInterval));
 }

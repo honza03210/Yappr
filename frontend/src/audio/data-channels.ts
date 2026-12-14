@@ -1,4 +1,5 @@
 import {ClientPositions, Position} from "../position/client-positions";
+import type {Signaling} from "../signaling/signaling";
 
 /**
  * Binding positions data stream to actual position objects to read from
@@ -10,34 +11,40 @@ import {ClientPositions, Position} from "../position/client-positions";
  */
 export function BindPositionsChannel(dc: RTCDataChannel, id: string, clientPositions: ClientPositions, peerPositions: {
     [p: string]: Position
-}) {
+}, signaling: Signaling) {
     // GAME_EVENT messages from the game are forwarded to this channel by ClientPositions
     // (a single listener there survives reconnections of the game websocket)
     clientPositions.gameEventChannels.add(dc);
-    dc.addEventListener("close", () => clientPositions.gameEventChannels.delete(dc));
+
+    let positionsInterval: number | undefined;
+    const stop = () => {
+        clearInterval(positionsInterval);
+        positionsInterval = undefined;
+        clientPositions.gameEventChannels.delete(dc);
+    };
+    dc.addEventListener("close", stop);
+    signaling.addPeerCleanup(id, stop);
 
     function startPositionsLoop() {
-        peerPositions[id] = new Position();
+        if (positionsInterval !== undefined) return;
+        peerPositions[id] ??= new Position();
         let lastPosition = "";
-
-        function sendPos() {
-            setTimeout(() => {
-                if (lastPosition != clientPositions.RawPositions) {
-                    dc.send(clientPositions.PositionFormat + ";" + clientPositions.RawPositions);
-                    lastPosition = clientPositions.RawPositions;
-                }
-
-                sendPos()
-            }, 50)
-        }
-
-        setTimeout(sendPos, 50);
+        // only changed positions are sent, at most every 50 ms
+        positionsInterval = window.setInterval(() => {
+            if (dc.readyState !== "open") {
+                if (dc.readyState === "closed") stop();
+                return;
+            }
+            if (lastPosition != clientPositions.RawPositions) {
+                dc.send(clientPositions.PositionFormat + ";" + clientPositions.RawPositions);
+                lastPosition = clientPositions.RawPositions;
+            }
+        }, 50);
     }
 
-    dc.onopen = startPositionsLoop;
-
+    dc.addEventListener("open", startPositionsLoop);
     if (dc.readyState === "open") {
-        setTimeout(startPositionsLoop, 50);
+        startPositionsLoop();
     }
 
     dc.onmessage = (event: { data: string }) => {
@@ -47,6 +54,7 @@ export function BindPositionsChannel(dc: RTCDataChannel, id: string, clientPosit
             clientPositions.Send(event.data);
             return;
         }
+        peerPositions[id] ??= new Position();
         peerPositions[id].PositionFormat = format;
         peerPositions[id].RawPositions = data.slice(1).join(";");
         try {

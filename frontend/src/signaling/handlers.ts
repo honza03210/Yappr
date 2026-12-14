@@ -57,10 +57,7 @@ export async function HandleUserDisconnect(userID: string, peerConnections: {
         peerConnections[userID].close();
         delete peerConnections[userID];
     }
-    for (const interval of signaling.peerRunningIntervals[userID] ?? []) {
-        clearInterval(interval);
-    }
-    delete signaling.peerRunningIntervals[userID];
+    signaling.runPeerCleanups(userID);
     clientPositions?.SendServerEvent(`PLAYER_LEFT;${userID}`);
     setTimeout(() => {
         if (!peerConnections[userID]) {

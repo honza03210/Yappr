@@ -60,15 +60,26 @@ export function HandleNewReceivedStream(stream: MediaStream, remoteAudio: HTMLAu
     const WIDTH = remoteVideo.width;
     const HEIGHT = remoteVideo.height;
 
+    let animationFrame = 0;
+
     function draw() {
         if (DrawSoundVisualization(canvasCtx, WIDTH, HEIGHT, analyser, dataArray, remoteVideoColor, remoteVideoStroke, bufferLength, id)) {
-            requestAnimationFrame(draw);
+            animationFrame = requestAnimationFrame(draw);
         }
     }
 
     const pannerInterval = setInterval(UpdatePannerNodeFromPositions, 250, panNode, clientPositions, peerPositions, id);
-    signaling.peerRunningIntervals[id].push(pannerInterval);
-    requestAnimationFrame(draw);
+    animationFrame = requestAnimationFrame(draw);
+
+    // tear down the whole audio pipeline and the animation when the peer leaves
+    signaling.addPeerCleanup(id, () => {
+        clearInterval(pannerInterval);
+        cancelAnimationFrame(animationFrame);
+        microphone.disconnect();
+        panNode.disconnect();
+        analyser.disconnect();
+        if (remoteAudio) remoteAudio.srcObject = null;
+    });
     return pannerInterval;
 }
 

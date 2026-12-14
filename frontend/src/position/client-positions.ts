@@ -117,6 +117,7 @@ export class ClientPositions extends Position {
             if (data[0] == "GAME_EVENT") {
                 for (const dc of this.gameEventChannels) {
                     if (dc.readyState === "open") dc.send(event.data);
+                    else if (dc.readyState === "closed") this.gameEventChannels.delete(dc);
                 }
                 return;
             }

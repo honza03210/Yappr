@@ -26,7 +26,8 @@ export class Signaling {
     peerPositions: { [p: string]: Position } | null = null;
     clientPositions: ClientPositions | null = null;
     peerStats: { [p: string]: StatSample[] } | null = null;
-    peerRunningIntervals: { [p: string]: number[] } = {};
+    /** per-peer teardown functions (timers, audio nodes, ...) run when the peer leaves */
+    private peerCleanups: { [p: string]: (() => void)[] } = {};
     /** the last join request, kept to rejoin the room after a signaling reconnect; null when not in a room */
     joinPayload: { roomId: string, name: string, password: string, pfpUrl: string } | null = null;
     readonly credentialsReady: Promise<void>;
@@ -62,6 +63,27 @@ export class Signaling {
         this.peerPositions = peerPositions;
 
         this.transport.bindEvents((name, data) => dispatchSignalingEvent(this, name, data));
+    }
+
+    /**
+     * Registers a function to run when the peer with the given id leaves
+     */
+    addPeerCleanup(id: string, cleanup: () => void) {
+        (this.peerCleanups[id] ??= []).push(cleanup);
+    }
+
+    /**
+     * Runs and forgets all cleanup functions registered for the peer
+     */
+    runPeerCleanups(id: string) {
+        for (const cleanup of this.peerCleanups[id] ?? []) {
+            try {
+                cleanup();
+            } catch (e) {
+                console.error("peer cleanup failed:", e);
+            }
+        }
+        delete this.peerCleanups[id];
     }
 
     /**
