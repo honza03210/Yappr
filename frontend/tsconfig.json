@@ -6,13 +6,12 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": ["vite/client"],
     "skipLibCheck": true,
-    "outDir": "dist",             // compiled JS goes here
-    "rootDir": "src",
 
     /* Bundler mode */
-    "moduleResolution": "node",
+    "moduleResolution": "bundler",
     "moduleDetection": "force",
-    "noEmit": false,
+    // type checking only - Vite does the build
+    "noEmit": true,
 
     /* Linting */
     "strict": true,

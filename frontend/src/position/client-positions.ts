@@ -27,6 +27,18 @@ function getHeadingVector(pitch: number, yaw: number) {
 }
 
 /**
+ * Parses a number, anything not finite (NaN, Infinity, garbage) becomes 0 - non-finite values would
+ * make the WebAudio panner throw on every update
+ */
+export function finiteOrZero(value: string | undefined): number {
+    const n = parseFloat(value ?? "");
+    return Number.isFinite(n) ? n : 0;
+}
+
+const RECONNECT_MIN_DELAY_MS = 1000;
+const RECONNECT_MAX_DELAY_MS = 10000;
+
+/**
  * Connects to specified websocket (or window), binds onopen, onmessage, onclose, onerror
  * @param communicator websocket | window to connect
  * The data sent to the communicator has to be in the string format "format;x;y;z;pitch;yaw"
@@ -39,18 +51,28 @@ export class ClientPositions extends Position {
     parentWindow: Window | null = null;
     sendPeerPositionsBack: boolean = false;
     address: string | null = null;
+    /** data channels of all connected peers, GAME_EVENT messages from the game are forwarded to them */
+    gameEventChannels = new Set<RTCDataChannel>();
+    private readonly token: string | null;
+    private reconnectDelay = RECONNECT_MIN_DELAY_MS;
 
-    constructor(communicator: string | Window) {
+    constructor(communicator: string | Window, token: string | null = null) {
         super();
+        this.token = token;
         if (typeof communicator === "string") {
-            // will be needed if connection fails
             this.address = communicator;
-            this.communicator = new WebSocket(communicator);
+            this.connect();
         } else {
             this.communicator = window;
             this.parentWindow = communicator;
+            this.BindWebSocketMessages(window);
         }
-        this.BindWebSocketMessages();
+    }
+
+    private connect() {
+        const socket = new WebSocket(this.address!);
+        this.communicator = socket;
+        this.BindWebSocketMessages(socket);
     }
 
     /**
@@ -83,24 +105,34 @@ export class ClientPositions extends Position {
     /**
      * Binds basic open, message, close end error events of the communicator - on message will fill its position
      * Special SERVER and GAME events are also transmitted and handled -> can be used as a networking layer for some arbitrary data exchange
+     * When the websocket closes, it reconnects with exponential backoff (the game may have been restarted)
      * @constructor
      */
-    BindWebSocketMessages() {
-        if (!this.communicator) {
-            return;
-        }
-        this.communicator.addEventListener("open", () => {
+    BindWebSocketMessages(communicator: WebSocket | Window) {
+        communicator.addEventListener("open", () => {
             console.log("Positions Connection opened");
+            this.reconnectDelay = RECONNECT_MIN_DELAY_MS;
+            // the game needs the token on every (re)connection to know which player this is
+            if (this.token !== null) this.Send(JSON.stringify({token: this.token}));
         });
 
-        this.communicator.addEventListener("message", (event: any) => {
-            if (!event.data) {
+        communicator.addEventListener("message", (event: any) => {
+            // a window may receive unrelated postMessages - only strings from the embedding page are ours
+            if (typeof event.data !== "string" || !event.data) {
+                return;
+            }
+            if (this.parentWindow && event.source !== this.parentWindow) {
                 return;
             }
             let data: string[] = event.data.split(";");
 
-            // this will be handled and bound upon data channel creation with every peer
-            if (data[0] == "GAME_EVENT") return;
+            if (data[0] == "GAME_EVENT") {
+                for (const dc of this.gameEventChannels) {
+                    if (dc.readyState === "open") dc.send(event.data);
+                    else if (dc.readyState === "closed") this.gameEventChannels.delete(dc);
+                }
+                return;
+            }
 
             if (data[0] == "SERVER_EVENT") {
                 switch (data[1]) {
@@ -112,55 +144,38 @@ export class ClientPositions extends Position {
             }
 
             this.RawPositions = data.slice(1, data.length).join(";");
-            try {
-                this.PositionFormat = data[0];
-                // This is a simplification done only for positions for Minecraft
-                // this is not a sustainable way to handle positions, the game integrations
-                // should be the ones handling conversion into WebAudio format
-                if (this.PositionFormat == "mc") {
-                    this.x = parseFloat(data[1]);
-                    this.y = parseFloat(data[2]);
-                    this.z = -parseFloat(data[3]);
-
-                    this.pitch = Math.max(Math.min(90, parseFloat(data[4])), -90);
-                    this.yaw = Math.max(Math.min(360, parseFloat(data[5])), -180);
-
-                    this.heading = GetMinecraftHeadingVector(this.pitch, this.yaw);
-                } else {
-                    this.x = parseFloat(data[1]);
-                    this.y = parseFloat(data[2]);
-                    this.z = parseFloat(data[3]);
-                    if (Number.isNaN(this.x)) this.x = 0;
-                    if (Number.isNaN(this.y)) this.y = 0;
-                    if (Number.isNaN(this.z)) this.z = 0;
-
-                    // clamp the pitch and yaw
-                    this.pitch = Math.max(Math.min(90, parseFloat(data[4])), -90);
-                    this.yaw = Math.max(Math.min(360, parseFloat(data[5])), -180);
-                    if (Number.isNaN(this.pitch)) this.pitch = 0;
-                    if (Number.isNaN(this.yaw)) this.yaw = 0;
-                    this.heading = getHeadingVector(this.pitch, this.yaw);
-                }
-            } catch (e) {
-                console.error(e);
+            this.PositionFormat = data[0];
+            const [x, y, z, pitch, yaw] = data.slice(1, 6).map(finiteOrZero);
+            // clamp the pitch and yaw
+            this.pitch = Math.max(Math.min(90, pitch), -90);
+            this.yaw = Math.max(Math.min(360, yaw), -180);
+            this.x = x;
+            this.y = y;
+            // This is a simplification done only for positions for Minecraft
+            // this is not a sustainable way to handle positions, the game integrations
+            // should be the ones handling conversion into WebAudio format
+            if (this.PositionFormat == "mc") {
+                this.z = -z;
+                this.heading = GetMinecraftHeadingVector(this.pitch, this.yaw);
+            } else {
+                this.z = z;
+                this.heading = getHeadingVector(this.pitch, this.yaw);
             }
         });
 
-        this.communicator.addEventListener("close", () => {
+        if (!(communicator instanceof WebSocket)) return;
+
+        communicator.addEventListener("error", (error: any) => {
+            // "close" always follows, reconnection is handled there
+            console.error("Positions WebSocket error:", error);
+        });
+
+        communicator.addEventListener("close", () => {
+            if (this.communicator !== communicator) return;
             this.PositionFormat = null;
             this.communicator = null;
-        });
-
-        this.communicator.addEventListener("error", (error: any) => {
-            if (this.parentWindow) {
-                return;
-            }
-            console.error("WebSocket error:", error);
-            setTimeout(() => {
-                this.communicator = new WebSocket(this.address!);
-                this.BindWebSocketMessages();
-            }, 5000)
-            this.communicator = null;
+            setTimeout(() => this.connect(), this.reconnectDelay);
+            this.reconnectDelay = Math.min(this.reconnectDelay * 2, RECONNECT_MAX_DELAY_MS);
         });
     }
 }

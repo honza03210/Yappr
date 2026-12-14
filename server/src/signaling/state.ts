@@ -1,57 +1,61 @@
 import type {Socket} from "socket.io";
 
+export type RoomMember = { username: string, pfpUrl: string };
+
+export type Room = {
+    members: Map<string, RoomMember>,
+    // argon2 hash of the room password - a promise, so that it is registered synchronously by the
+    // creator and concurrent joiners wait for it instead of racing to set their own password
+    passwordHash: Promise<string | null>,
+    // rooms with a password are private - they are not shown in the public room list
+    listed: boolean,
+};
+
+/**
+ * All signaling state. Maps are used instead of plain objects so that user-controlled keys
+ * like "__proto__" or "constructor" cannot reach the object prototype.
+ */
 export class RoomState {
-    // socketID : username
-    usernames: {[key: string]: string} = {};
+    rooms = new Map<string, Room>();
 
-    // roomID : { socketID : username }
-    rooms: {[key: string]: {[id: string]: string}} = {};
+    /** socketID -> roomID for sockets that are currently in a room */
+    socketRooms = new Map<string, string>();
 
-    // roomID : argon2-hashed password
-    roomsPasswords: {[key: string]: string} = {};
+    roomOf(socket: Socket): Room | undefined {
+        const roomId = this.socketRooms.get(socket.id);
+        return roomId === undefined ? undefined : this.rooms.get(roomId);
+    }
 
     inSameRoom(socket: Socket, destId: string): boolean {
-        const roomId = socket.data.roomId;
-        const room = this.rooms[roomId];
-        const result = roomId !== undefined && room !== undefined && destId in room;
-        if (!result) {
-            console.log("[inSameRoom] FAIL", {
-                senderId: socket.id,
-                senderRoomId: roomId,
-                destId,
-                roomExists: room !== undefined,
-                destInRoom: room !== undefined && destId in room,
-                allRooms: Object.fromEntries(Object.entries(this.rooms).map(([rid, r]) => [rid, Object.keys(r)])),
-            });
+        const room = this.roomOf(socket);
+        return room !== undefined && room.members.has(destId);
+    }
+
+    deleteRoomIfEmpty(roomId: string): void {
+        const room = this.rooms.get(roomId);
+        if (room && room.members.size === 0) {
+            this.rooms.delete(roomId);
+            console.log(`[${roomId}] deleted`);
         }
-        return result;
     }
 
     /**
      * Cleans up state when a user leaves or disconnects, broadcasts to remaining peers.
      */
     handleUserRoomDisconnected(socket: Socket): void {
-        delete this.usernames[socket.id];
+        const roomId = this.socketRooms.get(socket.id);
+        if (roomId === undefined) return;
+        this.socketRooms.delete(socket.id);
 
-        if (socket.data.roomId === undefined) {
-            console.error("User not present in any room");
+        const room = this.rooms.get(roomId);
+        if (!room) return;
+        room.members.delete(socket.id);
+        console.log(`[${roomId}]: ${socket.id} left`);
+
+        if (room.members.size === 0) {
+            this.deleteRoomIfEmpty(roomId);
             return;
         }
-        console.log("user left roomId: " + socket.data.roomId);
-        const room = this.rooms[socket.data.roomId];
-        if (room) {
-            delete this.rooms[socket.data.roomId]![socket.id];
-            if (Object.keys(this.rooms[socket.data.roomId]!).length === 0) {
-                delete this.rooms[socket.data.roomId];
-                delete this.roomsPasswords[socket.data.roomId];
-                console.log(socket.data.roomId + "deleted");
-                return;
-            }
-        }
-        if (typeof room === "undefined") {
-            return;
-        }
-        socket.broadcast.to(socket.data.roomId).emit("userDisconnected", {id: socket.id});
-        console.log(`[${socket.data.roomId}]: ${socket.id} disconnected`);
+        socket.broadcast.to(roomId).emit("userDisconnected", {id: socket.id});
     }
 }

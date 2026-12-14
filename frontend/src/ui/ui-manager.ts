@@ -1,12 +1,11 @@
 import type {AppUI} from "../interfaces/app-ui";
-import {PeerConnection} from "../audio/peer-connection";
 import {RoomJoin} from "../signaling/handlers";
-import {io, type Socket} from "socket.io-client";
-import {ServerConfig} from "../configs/server-config";
 import {Signaling} from "../signaling/signaling";
-import {ClientPositions, Position} from "../position/client-positions";
 import {BindStreamAnimation} from "./visualization";
 import * as jdenticon from "jdenticon";
+import {getUrlParam} from "../configs/url-params";
+
+export const RECONNECTING_MESSAGE = "Lost connection to the server, reconnecting...";
 
 /**
  * Class that takes care of all the frontend UI update logic and state
@@ -16,6 +15,8 @@ export class UIManager {
     static inRoom: boolean = false;
     static buttonsBound = false;
     static pfpUrl: string = "";
+    static collectStats: boolean = getUrlParam("stats") !== null;
+    static autoJoin: boolean = false;
 
     static Initialize() {
         UIManager.appUI = {
@@ -38,9 +39,7 @@ export class UIManager {
      * reads the pfp_url from the url and displays it
      */
     static setPfp() {
-        const urlParams = new URLSearchParams(window.location.search);
-
-        UIManager.pfpUrl = urlParams.get("pfp_url") ?? "";
+        UIManager.pfpUrl = getUrlParam("pfp_url") ?? "";
         if (UIManager.pfpUrl.length > 6) {
             const pfp = document.createElement("img");
             pfp.classList.add("pfp");
@@ -76,42 +75,42 @@ export class UIManager {
      * @constructor
      */
     static PrefillFieldsFromUrl() {
-        const urlParams = new URLSearchParams(window.location.search);
-        UIManager.appUI.nameInput.value = urlParams.get("username") ?? "";
-        UIManager.appUI.roomIDInput.value = urlParams.get("room_id") ?? "";
-        UIManager.appUI.passwordInput.value = urlParams.get("password-INSECURE") ?? "";
+        UIManager.appUI.nameInput.value = getUrlParam("username") ?? "";
+        UIManager.appUI.roomIDInput.value = getUrlParam("room_id") ?? "";
+        UIManager.appUI.passwordInput.value = getUrlParam("password", "password-INSECURE") ?? "";
     }
 
     /**
      * Binds the logic that has to happen before and after "Initialize" button click
-     * @param peerConnections
-     * @param peerPositions
-     * @param positionsSocket
+     * @param signaling
      * @constructor
      */
-    static async EnableInitButton(peerConnections: { [p: string]: PeerConnection }, peerPositions: {
-        [p: string]: Position
-    }, positionsSocket: ClientPositions) {
-        const comm: Socket = io(ServerConfig.url, {
-            transports: ['websocket', 'polling'],
-            withCredentials: true,
+    static async EnableInitButton(signaling: Signaling) {
+        signaling.transport.communicator.on("disconnect", () => {
+            if (signaling.joinPayload) {
+                UIManager.appUI.errorMsgLabel.innerText = RECONNECTING_MESSAGE;
+            }
         });
-
-        let signaling: Signaling = new Signaling(comm);
         signaling.Send({type: "listRooms", payload: {}});
-        signaling.BindEvents({}, peerConnections, {}, positionsSocket);
 
-        let downloadStatsButton = document.getElementById("downloadStatsButton") as HTMLButtonElement;
-        downloadStatsButton.addEventListener('click', async e => {
-            DownloadStats(signaling);
-        });
+        // connection statistics are collected only when the page is opened with the "stats" parameter
+        if (UIManager.collectStats) {
+            let downloadStatsButton = document.getElementById("downloadStatsButton") as HTMLButtonElement;
+            downloadStatsButton.addEventListener('click', async e => {
+                DownloadStats(signaling);
+            });
+            downloadStatsButton.style.display = "block";
+        }
 
         let initButton = document.getElementById("initButton") as HTMLButtonElement;
         initButton.addEventListener('click', async e => {
             try {
                 await this.initAudio();
-                this.EnableJoinButton(peerConnections, peerPositions, positionsSocket, signaling);
+                this.EnableJoinButton(signaling);
                 initButton.style.display = "none";
+                if (UIManager.autoJoin) {
+                    (document.getElementById("joinRoomButton") as HTMLButtonElement).click();
+                }
             } catch (err) {
                 this.appUI.errorMsgLabel.innerText = `init failed: ${(err as Error)?.message ?? err}`;
             }
@@ -125,20 +124,69 @@ export class UIManager {
      * Initializes the user audio and its visualization
      */
     static async initAudio() {
-        this.appUI.audioCtx = new AudioContext();
+        const audioCtx = new AudioContext();
+        this.appUI.audioCtx = audioCtx;
+        this.ensureAudioRunning(audioCtx);
+        // voice processing is on by default - without it, anyone on speakers echoes everyone else back.
+        // Headphone users can turn it off for more natural, stereo sound.
+        const processing = (document.getElementById("voiceProcessing") as HTMLInputElement | null)?.checked ?? true;
         const stream = await navigator.mediaDevices
             .getUserMedia({
                 audio: {
-                    echoCancellation: false,
-                    noiseSuppression: false,
-                    autoGainControl: false,
-                    channelCount: 2,
+                    echoCancellation: processing,
+                    noiseSuppression: processing,
+                    autoGainControl: processing,
+                    // echo cancellation works on mono audio
+                    channelCount: processing ? 1 : 2,
                     sampleRate: 48000,
                     sampleSize: 16,
                 }
             })
-        BindStreamAnimation(stream, this.appUI.audioCtx!);
+        BindStreamAnimation(stream, audioCtx);
         this.appUI.localAudioStream = stream;
+        (document.getElementById("voiceProcessing")?.parentElement as HTMLElement | null)?.style.setProperty("display", "none");
+        this.EnableMuteButton(stream);
+    }
+
+    /**
+     * Browsers keep audio suspended until the user interacts with the page (e.g. when the page joined
+     * automatically) - ask for a click and resume then
+     */
+    static ensureAudioRunning(audioCtx: AudioContext) {
+        if (audioCtx.state !== "suspended") return;
+        const hint = "Click anywhere to enable sound";
+        UIManager.appUI.errorMsgLabel.innerText = hint;
+        const onClick = async (event: MouseEvent) => {
+            // autojoin clicks the buttons programmatically - only a real user click unlocks audio
+            if (!event.isTrusted) return;
+            document.removeEventListener("click", onClick);
+            await audioCtx.resume();
+            if (UIManager.appUI.errorMsgLabel.innerText === hint) UIManager.appUI.errorMsgLabel.innerText = "";
+        };
+        document.addEventListener("click", onClick);
+    }
+
+    /**
+     * Initializes audio and joins the room filled in from the URL without waiting for the user
+     */
+    static AutoJoin() {
+        UIManager.autoJoin = true;
+        (document.getElementById("initButton") as HTMLButtonElement).click();
+    }
+
+    /**
+     * Shows the button muting the own microphone (the track stays live, it just sends silence)
+     */
+    static EnableMuteButton(stream: MediaStream) {
+        const muteButton = document.getElementById("muteButton") as HTMLButtonElement;
+        const setMuted = (muted: boolean) => {
+            stream.getAudioTracks().forEach(track => track.enabled = !muted);
+            muteButton.innerText = muted ? "Unmute microphone" : "Mute microphone";
+            muteButton.classList.toggle("muted", muted);
+            UIManager.appUI.localVisualization.style.opacity = muted ? "0.3" : "1";
+        };
+        muteButton.addEventListener("click", () => setMuted(stream.getAudioTracks()[0]?.enabled ?? false));
+        muteButton.style.display = "block";
     }
 
     /**
@@ -154,7 +202,8 @@ export class UIManager {
                 button.innerText = "Join room";
                 button.classList.add("menu-button");
                 button.addEventListener("click", async () => {
-                    window.open(window.location.origin + `/?username=${UIManager.appUI.nameInput.value}&room_id=${room.roomID}&autojoin="true"`, "_blank");
+                    const params = new URLSearchParams({username: UIManager.appUI.nameInput.value, room_id: room.roomID, autojoin: "true"});
+                    window.open(`${window.location.origin}/?${params}`, "_blank");
                 })
                 div.appendChild(button);
                 return div;
@@ -163,23 +212,18 @@ export class UIManager {
 
     /**
      * Binds the logic for clicking the "Join" button and makes it visible
-     * @param peerConnections
-     * @param peerPositions
-     * @param positionsSocket
      * @param signaling
      * @constructor
      */
-    static EnableJoinButton(peerConnections: { [p: string]: PeerConnection }, peerPositions: {
-                                [p: string]: Position
-                            }, positionsSocket: ClientPositions,
-                            signaling: Signaling) {
+    static EnableJoinButton(signaling: Signaling) {
         let joinButton = document.getElementById("joinRoomButton") as HTMLButtonElement;
 
+        // bound once - this is called again after every failed join
         if (!this.buttonsBound) {
+            this.buttonsBound = true;
             joinButton.addEventListener('click', e => {
                 joinButton.style.display = "none";
-                document.getElementById("3DInitButton")!.style.display = "none";
-                RoomJoin(signaling, peerConnections, peerPositions, positionsSocket);
+                RoomJoin(signaling);
             });
         }
         joinButton.style.display = "block";
@@ -193,10 +237,10 @@ export class UIManager {
     static EnableDisconnectButton(signaling: Signaling) {
         let disconnectButton = document.getElementById("leaveRoomButton") as HTMLButtonElement;
 
-        disconnectButton.addEventListener('click', async e => {
+        disconnectButton.onclick = () => {
             signaling.Send({type: "roomLeave"});
             window.location.reload();
-        })
+        };
 
         disconnectButton.style.display = "block";
     }

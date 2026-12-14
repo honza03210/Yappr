@@ -2,11 +2,11 @@
   "name": "server",
   "type": "module",
   "version": "1.0.0",
-  "main": "index.js",
   "scripts": {
-    "dev": "tsc && node ./dist/index.js",
+    "dev": "tsc && node --env-file-if-exists=.env ./dist/index.js",
     "build": "tsc",
-    "prod": "node dist/index.js"
+    "prod": "node --env-file-if-exists=.env dist/index.js",
+    "test": "tsc && node --test \"dist/**/*.test.js\""
   },
   "keywords": [],
   "author": "",
@@ -14,22 +14,19 @@
   "description": "",
   "dependencies": {
     "argon2": "^0.44.0",
-    "cors": "^2.8.5",
     "express": "^5.1.0",
     "express-rate-limit": "^8.2.1",
     "socket.io": "^4.8.1",
-    "ws": "^8.18.3",
-    "nodemon": "^3.1.10",
-    "ts-node": "^10.9.2",
-    "typescript": "^5.9.3"
+    "ws": "^8.18.3"
   },
   "devDependencies": {
-    "@types/argon2": "^0.14.1",
-    "@types/cors": "^2.8.19",
     "@types/express": "^5.0.3",
     "@types/node": "^24.9.1",
-    "@types/socket.io": "^3.0.1",
-    "@types/ws": "^8.18.1"
-
+    "@types/ws": "^8.18.1",
+    "socket.io-client": "^4.8.4",
+    "typescript": "^5.9.3"
+  },
+  "engines": {
+    "node": ">=22.9"
   }
 }

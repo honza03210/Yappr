@@ -10,30 +10,27 @@ import {SetPanNodeParams} from "../configs/panner-config";
  * @param remoteAudio
  * @param remoteVideo
  * @param id
- * @param clientPositions
- * @param peerPositions
  * @param signaling
- * @constructor
  */
-export function HandleNewReceivedStream(stream: MediaStream, remoteAudio: HTMLAudioElement, remoteVideo: HTMLCanvasElement, id: string, clientPositions: ClientPositions, peerPositions: {
-    [p: string]: Position
-}, signaling: Signaling) {
+export function HandleNewReceivedStream(stream: MediaStream, remoteAudio: HTMLAudioElement, remoteVideo: HTMLCanvasElement, id: string, signaling: Signaling) {
+    const {clientPositions, peerPositions} = signaling;
     if (remoteAudio) {
         remoteAudio.muted = true;
         remoteAudio.srcObject = stream;
     }
 
     // creates the audio pipeline
-    let audioCtx = UIManager.appUI.audioCtx;
-    let microphone = audioCtx!.createMediaStreamSource(stream);
-    let analyser = audioCtx!.createAnalyser();
-    let panNode = audioCtx!.createPanner();
+    const audioCtx = UIManager.appUI.audioCtx;
+    if (!audioCtx) return;
+    let microphone = audioCtx.createMediaStreamSource(stream);
+    let analyser = audioCtx.createAnalyser();
+    let panNode = audioCtx.createPanner();
 
     SetPanNodeParams(panNode);
 
     microphone.connect(panNode);
     panNode.connect(analyser);
-    analyser.connect(audioCtx!.destination);
+    analyser.connect(audioCtx.destination);
 
     let remoteVideoColor: string = "rgba(141,141,141, 0.05)";
     let remoteVideoStroke: string = StringToColor(id);
@@ -44,11 +41,11 @@ export function HandleNewReceivedStream(stream: MediaStream, remoteAudio: HTMLAu
         if (muted) {
             remoteVideoColor = "rgba(141,141,141, 0.05)";
             muted = false;
-            analyser.connect(audioCtx!.destination);
+            analyser.connect(audioCtx.destination);
         } else {
             remoteVideoColor = "rgba(255,0,0,0.28)";
             muted = true;
-            analyser.disconnect(audioCtx!.destination);
+            analyser.disconnect(audioCtx.destination);
         }
     }
 
@@ -60,16 +57,26 @@ export function HandleNewReceivedStream(stream: MediaStream, remoteAudio: HTMLAu
     const WIDTH = remoteVideo.width;
     const HEIGHT = remoteVideo.height;
 
+    let animationFrame = 0;
+
     function draw() {
         if (DrawSoundVisualization(canvasCtx, WIDTH, HEIGHT, analyser, dataArray, remoteVideoColor, remoteVideoStroke, bufferLength, id)) {
-            requestAnimationFrame(draw);
+            animationFrame = requestAnimationFrame(draw);
         }
     }
 
     const pannerInterval = setInterval(UpdatePannerNodeFromPositions, 250, panNode, clientPositions, peerPositions, id);
-    signaling.peerRunningIntervals[id].push(pannerInterval);
-    requestAnimationFrame(draw);
-    return pannerInterval;
+    animationFrame = requestAnimationFrame(draw);
+
+    // tear down the whole audio pipeline and the animation when the peer leaves
+    signaling.addPeerCleanup(id, () => {
+        clearInterval(pannerInterval);
+        cancelAnimationFrame(animationFrame);
+        microphone.disconnect();
+        panNode.disconnect();
+        analyser.disconnect();
+        if (remoteAudio) remoteAudio.srcObject = null;
+    });
 }
 
 /**

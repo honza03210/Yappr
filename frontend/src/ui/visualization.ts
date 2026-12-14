@@ -8,8 +8,8 @@ import {UIManager} from "./ui-manager";
  * @constructor
  */
 export function BindStreamAnimation(stream: MediaStream, audioCtx: AudioContext) {
-    let microphone = audioCtx!.createMediaStreamSource(stream);
-    let analyser = audioCtx!.createAnalyser();
+    let microphone = audioCtx.createMediaStreamSource(stream);
+    let analyser = audioCtx.createAnalyser();
     microphone.connect(analyser);
 
     analyser.fftSize = 256;

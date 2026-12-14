@@ -1,5 +1,5 @@
 import type {Signaling} from "./signaling";
-import {UIManager} from "../ui/ui-manager";
+import {RECONNECTING_MESSAGE, UIManager} from "../ui/ui-manager";
 import {HandleUserDisconnect, useQueuedCandidates} from "./handlers";
 import {InitPeerConnection} from "../audio/peer-connection";
 
@@ -9,83 +9,96 @@ type EventHandler = (signaling: Signaling, data: any) => void | Promise<void>;
  * The handlers of events signaling may receive
  */
 const eventHandlers: { [name: string]: EventHandler } = {
-    connected: () => {
+    connected: (signaling) => {
         console.log("Successfully connected to the signaling server");
+        if (UIManager.appUI.errorMsgLabel.innerText === RECONNECTING_MESSAGE) {
+            UIManager.appUI.errorMsgLabel.innerText = "";
+        }
+        // reconnected after losing the signaling server: the server gave us a new id and forgot us,
+        // so drop the old peer connections and rejoin - the peers reconnect to the new id
+        if (signaling.joinPayload) {
+            console.log("Rejoining the room after reconnecting to the signaling server");
+            for (const id of Object.keys(signaling.peerConnections)) {
+                HandleUserDisconnect(signaling, id);
+            }
+            signaling.IceCandidateQueue = {};
+            signaling.Send({type: "join", payload: signaling.joinPayload});
+        }
     },
 
-    roomConnected: (signaling, data) => {
+    roomConnected: (signaling) => {
         UIManager.inRoom = true;
         UIManager.EnableDisconnectButton(signaling);
     },
 
-    userDisconnected: async (signaling, data) => {
-        await HandleUserDisconnect(data.id, signaling.peerConnections!, signaling.clientPositions, signaling);
+    userDisconnected: (signaling, data) => {
+        HandleUserDisconnect(signaling, data.id);
     },
 
     error: (signaling, data) => {
         console.error("Error: " + data.message);
-        UIManager.appUI.errorMsgLabel.innerHTML = data.message;
-        UIManager.EnableJoinButton(signaling.peerConnections!, signaling.peerPositions!, signaling.clientPositions!, signaling);
+        UIManager.appUI.errorMsgLabel.innerText = data.message;
+        // a failed (re)join must not be retried automatically
+        signaling.joinPayload = null;
+        UIManager.EnableJoinButton(signaling);
     },
 
     listRooms: (_, data) => {
         UIManager.updateRoomsList(data.roomsList);
     },
 
-    sharedWorkerMessage: (_, data) => {
-        console.log("SharedWorker says: " + data.message);
-    },
-
-    getCandidate: (signaling, data) => {
-        const peerConnections = signaling.peerConnections!;
-        const queue = signaling.IceCandidateQueue!;
-        if (!peerConnections[data.id]) {
+    getCandidate: async (signaling, data) => {
+        const peerConnection = signaling.peerConnections[data.id];
+        if (!peerConnection) {
             console.error("getCandidate: no peer connection for", data.id);
             return;
         }
-        if (queue[data.id] && queue[data.id]!.popped) {
-            peerConnections[data.id]!.addIceCandidate(new RTCIceCandidate(data.candidate.candidate)).then(r => {
-            });
-            return;
-        } else if (!queue[data.id]) {
-            queue[data.id] = {popped: false, queue: []};
+        const queue = (signaling.IceCandidateQueue[data.id] ??= {popped: false, queue: []});
+        if (queue.popped) {
+            await peerConnection.addIceCandidate(new RTCIceCandidate(data.candidate.candidate));
+        } else {
+            queue.queue.push(data.candidate);
         }
-        queue[data.id]!.queue.push(data.candidate);
     },
 
-    listUsers: (signaling, data) => {
-        // could be used for reestablishing connections that failed, right now it would only put
-        // a strain on the overloaded TURN server, which is the only reason, why some connections
-        // failed
+    listUsers: () => {
+        // periodic list of the room's members - not needed, failed connections recover with ICE restarts
     },
 
     getOffer: async (signaling, data) => {
         await signaling.credentialsReady;
-        await InitPeerConnection(signaling, data.id, signaling.peerConnections!, signaling.peerPositions!, signaling.clientPositions!, false, data.username, data.pfpUrl);
-        await signaling.peerConnections![data.id].CreateAnswer(signaling, data.sdp, data.id);
-        await useQueuedCandidates(signaling.peerConnections!, signaling.IceCandidateQueue, data.id);
+        const existing = signaling.peerConnections[data.id];
+        if (existing) {
+            // renegotiation of an existing connection (ICE restart)
+            await existing.CreateAnswer(signaling, data.sdp, data.id);
+            return;
+        }
+        const peerConnection = InitPeerConnection(signaling, data.id, false, data.username, data.pfpUrl);
+        await peerConnection?.CreateAnswer(signaling, data.sdp, data.id);
+        await useQueuedCandidates(signaling, data.id);
     },
 
     getAnswer: async (signaling, data) => {
-        const pc = signaling.peerConnections![data.id];
-        if (!pc) {
+        const peerConnection = signaling.peerConnections[data.id];
+        if (!peerConnection) {
             console.warn("getAnswer: no peer connection for", data.id);
             return;
         }
-        if (!pc.remoteDescription || !pc.remoteDescription.type) {
-            await pc.setRemoteDescription(data.sdp);
-            await useQueuedCandidates(signaling.peerConnections!, signaling.IceCandidateQueue, data.id);
+        // answers both the initial offer and ICE restart offers
+        if (peerConnection.signalingState === "have-local-offer") {
+            await peerConnection.setRemoteDescription(data.sdp);
+            await useQueuedCandidates(signaling, data.id);
         }
     },
 
     PeerJoined: async (signaling, data) => {
         await signaling.credentialsReady;
-        if (signaling.peerConnections![data.id]) {
+        if (signaling.peerConnections[data.id]) {
             console.error("peer already connected");
             return;
         }
-        await InitPeerConnection(signaling, data.id, signaling.peerConnections!, signaling.peerPositions!, signaling.clientPositions!, true, data.username, data.pfpUrl);
-        await signaling.peerConnections![data.id].CreateOffer(signaling, data.id);
+        const peerConnection = InitPeerConnection(signaling, data.id, true, data.username, data.pfpUrl);
+        await peerConnection?.CreateOffer(signaling, data.id);
     },
 
     userCredentials: (signaling, data) => {
@@ -101,14 +114,14 @@ const eventHandlers: { [name: string]: EventHandler } = {
  * @param eventData
  */
 export async function dispatchSignalingEvent(signaling: Signaling, eventName: string, eventData: any) {
-    if (signaling.peerConnections == null || signaling.IceCandidateQueue == null) {
-        console.error("Skipping signaling event handling: ", signaling.peerConnections, signaling.IceCandidateQueue);
-        return;
-    }
     const handler = eventHandlers[eventName];
     if (!handler) {
         console.error("Undefined message received: ", eventName, eventData);
         return;
     }
-    await handler(signaling, eventData);
+    try {
+        await handler(signaling, eventData);
+    } catch (e) {
+        console.error(`handling signaling event ${eventName} failed:`, e);
+    }
 }

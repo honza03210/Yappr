@@ -1,28 +1,29 @@
+import {io} from "socket.io-client";
 import {UIManager} from "./ui/ui-manager";
-import {ClientPositions, Position} from "./position/client-positions";
-import {PeerConnection} from "./audio/peer-connection";
+import {ClientPositions} from "./position/client-positions";
+import {Signaling} from "./signaling/signaling";
+import {ServerConfig} from "./configs/server-config";
+import {getUrlParam} from "./configs/url-params";
 
 /**
  * Entry file for the main voice chat client page
  */
 
-
 UIManager.Initialize();
 
-const urlParams = new URLSearchParams(window.location.search);
+// the token is (re)sent to the game every time the positions websocket (re)connects
+const clientPositions = new ClientPositions(getUrlParam("websocket_address") ?? "ws://localhost:4242", getUrlParam("user_token"));
 
-let clientPositions = new ClientPositions(urlParams.get("websocket_address") ?? "ws://localhost:4242");
+const signaling = new Signaling(io(ServerConfig.url, {
+    transports: ['websocket', 'polling'],
+    withCredentials: true,
+}), clientPositions);
 
-if (urlParams.get("user_token") != null && clientPositions.communicator instanceof WebSocket) {
-    if (clientPositions.communicator.readyState === WebSocket.OPEN) {
-        clientPositions.Send(JSON.stringify({token: urlParams.get("user_token")}));
-    } else {
-        clientPositions.communicator.addEventListener("open", () => clientPositions.Send(JSON.stringify({token: urlParams.get("user_token")})), {once: true});
-    }
-}
-
-const peerConnections: { [id: string]: PeerConnection } = {};
-const peerPositions: { [id: string]: Position } = {};
-
-await UIManager.EnableInitButton(peerConnections, peerPositions, clientPositions);
+await UIManager.EnableInitButton(signaling);
 UIManager.PrefillFieldsFromUrl();
+
+// "autojoin" (any value except "false"/"0") joins the room right away - used by game integrations and the room list
+const autoJoin = getUrlParam("autojoin");
+if (autoJoin !== null && autoJoin !== "false" && autoJoin !== "0") {
+    UIManager.AutoJoin();
+}

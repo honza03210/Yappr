@@ -1,7 +1,5 @@
-import {Format} from "./formats";
-
 /**
- *
+ * Heading vector of a Minecraft player looking at the given pitch/yaw (degrees)
  * @param pitch
  * @param yaw
  * @constructor
@@ -15,8 +13,4 @@ export function GetMinecraftHeadingVector(pitch: number, yaw: number) {
     const z = Math.cos(yawRad) * Math.cos(pitchRad);
 
     return {x, y, z};
-}
-
-export function ConvertFormatToWebAudio(format: Format, x: number, y: number, z: number, pitch: number, yaw: number) {
-
 }

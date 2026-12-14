@@ -1,8 +1,8 @@
-// Copy this file to backup-ice-server-array.ts and replace the placeholder
-// URLs / credentials with your real STUN/TURN servers.
-// backup-ice-server-array.ts is gitignored.
+// Fallback ICE servers, used when no TURN provider is configured in server/.env
+// (see server/.env.example) or when fetching TURN credentials fails.
+// STUN alone is enough on LAN and for most home NATs, but not for strict firewalls / symmetric NATs.
 export const IceServers = [
     {
-        urls: "stun:stun.relay.metered.ca:80",
+        urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"],
     }
 ];
