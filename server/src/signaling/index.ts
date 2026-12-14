@@ -1,6 +1,6 @@
 import type {Server as HttpServer} from "http";
 import {Server} from "socket.io";
-import {allowedOrigins} from "../allowed-origins.js";
+import {allowedOrigins, isOriginAllowed} from "../allowed-origins.js";
 import {RoomState} from "./state.js";
 import {
     handleAnswer,
@@ -35,6 +35,16 @@ export function signaling(server: HttpServer) {
         },
         // SDPs are a few KB, nothing legitimate comes close to this
         maxHttpBufferSize: 100_000,
+        // the cors option above only covers HTTP long-polling - this also checks websocket connections,
+        // so other websites can't use this server (and its TURN quota) from their pages
+        allowRequest: (req, callback) => {
+            const fromLocalProxy = ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress ?? "");
+            const forwardedHost = req.headers["x-forwarded-host"];
+            const host = (fromLocalProxy && typeof forwardedHost === "string" ? forwardedHost : undefined) ?? req.headers.host;
+            const allowed = isOriginAllowed(req.headers.origin, host);
+            if (!allowed) console.warn(`rejected connection from origin ${req.headers.origin}`);
+            callback(null, allowed);
+        },
     });
 
     io.engine.on("connection_error", (err) => {

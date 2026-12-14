@@ -1,5 +1,4 @@
 import express from "express";
-import cors from "cors";
 import path from "path";
 import {fileURLToPath} from "url";
 import type {Server as HttpServer} from "http";
@@ -16,13 +15,13 @@ const __dirname = path.dirname(__filename);
 
 const app: express.Express = express();
 
-app.use(cors());
-
 // Express server the static files of the in-browser client
 app.use(express.static(path.join(__dirname, '../../frontend/dist')));
 
-const server: HttpServer = app.listen(3001, () => {
-    console.log('server is running on http://localhost:3001')
+const port = Number(process.env.PORT || 3001);
+
+const server: HttpServer = app.listen(port, () => {
+    console.log(`server is running on http://localhost:${port}`)
     console.log(`ICE servers: ${describeIceProvider()}`);
     // warm up the credential cache so the first joiner doesn't wait for the provider
     void getIceServers();

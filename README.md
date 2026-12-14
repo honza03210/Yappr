@@ -30,7 +30,10 @@ The server generates short-lived TURN credentials and hands them to clients - th
 
 Only TURN-relayed traffic counts towards the quota; most connections are direct and cost nothing.
 
-You may want to change the address used for the signaling server (default http://localhost:3001) -> ```./frontend/src/configs/server-config.ts```, then ```./server/src/index.ts```
+### Configuration
+Everything is optional and set through environment files (both gitignored):
+- ```server/.env``` (template ```server/.env.example```) - ```PORT``` (default 3001), ```ALLOWED_ORIGINS``` and the TURN provider.
+- ```frontend/.env``` (template ```frontend/.env.example```) - ```VITE_SIGNALING_URL```, only when the frontend is hosted somewhere else than the signaling server. By default the page connects to the server it was loaded from; in development the Vite dev server (port 5173) proxies signaling to the local server.
 
 ### Websocket position stream formatting
 Parsing of the messages is done in ```./frontend/src/position/client-positions.ts```.
