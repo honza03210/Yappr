@@ -190,13 +190,22 @@ button { cursor: pointer; }
     color: var(--label-ink);
     font-weight: 600;
     border-bottom-color: var(--label);
-    box-shadow: inset 0 3px 0 var(--label-ink);
     cursor: pointer;
+}
+.status[data-tag]::before {
+    content: attr(data-tag);
+    flex: none;
+    margin-right: var(--s3);
+    padding: 0.25rem 0.5rem;
+    background: var(--label-ink);
+    color: var(--label);
+    font: 800 var(--t-small)/1 var(--font-label);
+    letter-spacing: 0.14em;
 }
 .status[data-tone="problem"] {
     background: var(--problem-ground);
     color: var(--problem-text);
-    border-bottom-color: var(--problem);
+    border-bottom-color: var(--problem-ground);
 }
 
 /* ---------- body ---------- */
@@ -296,8 +305,8 @@ body[data-state="left"] .left-room { display: flex; }
 }
 .empty-title {
     color: var(--text);
-    font: 800 var(--t-title)/1.1 var(--font-label);
-    text-transform: uppercase;
+    font-weight: 600;
+    font-size: var(--t-lead);
     margin-bottom: var(--s2);
 }
 .empty p { max-width: 62ch; }
@@ -462,7 +471,7 @@ input[type="text"], input[type="password"] {
     border: 1px solid var(--edge);
     border-radius: 0;
     color: var(--text);
-    caret-color: var(--on-air);
+    caret-color: var(--label);
 }
 input::placeholder { color: var(--text-faint); }
 input[type="text"]:focus-visible, input[type="password"]:focus-visible {
@@ -549,7 +558,6 @@ input[aria-invalid="true"] { border-color: var(--problem); }
     background: var(--on-air);
     color: var(--label-ink);
     text-align: left;
-    box-shadow: inset 0 -0.375rem 0 var(--on-air-deep);
     transition: background var(--step), color var(--step), box-shadow var(--step);
 }
 .mic-icon { grid-area: icon; }
@@ -559,16 +567,22 @@ input[aria-invalid="true"] { border-color: var(--problem); }
 .mic-key .meter {
     grid-area: meter;
     display: flex;
-    gap: 0.25rem;
+    align-items: flex-end;
+    gap: 0.3125rem;
     margin-top: var(--s4);
-    height: 0.5rem;
+    width: 6rem;
+    height: 1.75rem;
 }
+.mic-key .meter i:nth-child(1) { height: 20%; }
+.mic-key .meter i:nth-child(2) { height: 40%; }
+.mic-key .meter i:nth-child(3) { height: 60%; }
+.mic-key .meter i:nth-child(4) { height: 80%; }
+.mic-key .meter i:nth-child(5) { height: 100%; }
 .mic-key .meter i { flex: 1; background: rgba(20, 22, 25, 0.25); }
 .mic-key .meter i.lit { background: var(--label-ink); }
 
 /* keys travel when pressed, like a transmit key */
-.mic-key:active { transform: translateY(2px); box-shadow: inset 0 -0.125rem 0 var(--on-air-deep); }
-.mic-key[aria-pressed="true"]:active { box-shadow: inset 0 0 0 2px var(--seam-strong); }
+.mic-key:active,
 .key-primary:active:not(:disabled), .key-secondary:active { transform: translateY(2px); }
 
 .mic-key[aria-pressed="true"] {
@@ -652,11 +666,7 @@ input[aria-invalid="true"] { border-color: var(--problem); }
     .mic-icon .icon { width: 2.25rem; height: 2.25rem; }
     .mic-label { font-size: var(--t-title); }
     .mic-hint { font-size: var(--t-small); }
-    .mic-key .meter { margin-top: 0; height: 1.5rem; align-items: flex-end; }
-    .mic-key .meter i:nth-child(1) { height: 20%; }
-    .mic-key .meter i:nth-child(2) { height: 40%; }
-    .mic-key .meter i:nth-child(3) { height: 60%; }
-    .mic-key .meter i:nth-child(4) { height: 80%; }
+    .mic-key .meter { margin-top: 0; width: 5rem; height: 1.5rem; }
     .you-actions { padding-top: var(--s4); }
 }
 

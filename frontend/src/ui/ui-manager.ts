@@ -40,6 +40,8 @@ export class UIManager {
     static openRooms: OpenRoom[] = [];
     static readonly peers = new Map<string, PeerRow>();
     private static stopMeter: (() => void) | undefined;
+    /** whether the join was started from a control the user is focused on (and focus should follow) */
+    private static focusAfterJoin = false;
 
     static Initialize() {
         const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -200,6 +202,7 @@ export class UIManager {
         const ui = UIManager.appUI;
         if (UIManager.state === "joining" || UIManager.state === "in-room" || UIManager.state === "reconnecting") return;
         const previous = UIManager.state;
+        UIManager.focusAfterJoin = !!document.activeElement?.closest("#joinForm, .left-room, .rooms");
         ui.roomIDInput.value = ui.roomIDInput.value.trim();
         if (!ui.roomIDInput.value) {
             UIManager.showFormError("Type a room name first.", ui.roomIDInput);
@@ -231,12 +234,14 @@ export class UIManager {
      * Initializes the user audio and the mic key meter
      */
     static async initAudio() {
+        // created before awaiting the microphone, while the click that started the join still counts as a gesture
         const audioCtx = UIManager.appUI.audioCtx ?? new AudioContext();
         UIManager.appUI.audioCtx = audioCtx;
-        UIManager.ensureAudioRunning(audioCtx);
         const processing = (document.getElementById("voiceProcessing") as HTMLInputElement).checked;
         (document.getElementById("voiceProcessingLive") as HTMLInputElement).checked = processing;
         UIManager.useStream(await getMicrophone(processing));
+        // only now is there anything to hear; a refused microphone must not leave a "click to hear" behind
+        UIManager.ensureAudioRunning(audioCtx);
     }
 
     private static useStream(stream: MediaStream) {
@@ -267,9 +272,9 @@ export class UIManager {
      * automatically) - ask for a click and resume then
      */
     static ensureAudioRunning(audioCtx: AudioContext) {
-        if (audioCtx.state !== "suspended") return;
+        if (audioCtx.state !== "suspended" || UIManager.soundLocked) return;
         UIManager.soundLocked = true;
-        Status.set("sound", SOUND_MESSAGE, Priority.sound, "attention");
+        Status.set("sound", SOUND_MESSAGE, Priority.sound, "attention", "SOUND OFF");
         UIManager.refreshChrome();
         const onClick = async (event: MouseEvent | KeyboardEvent) => {
             // autojoin clicks the buttons programmatically - only a real user gesture unlocks audio
@@ -334,10 +339,12 @@ export class UIManager {
         if (!/^user-[a-z0-9]{8}$/.test(name)) storeName(name);
         document.getElementById("selfName")!.textContent = name;
         document.getElementById("selfAvatar")!.replaceChildren(createAvatar(name, UIManager.pfpUrl));
-        // the join form just disappeared: keep keyboard focus on the page's main control instead of losing it
-        const focused = document.activeElement;
+        // the user's Join / Rejoin button just disappeared: keep keyboard focus on the page's main control
+        // (an autojoined page nobody touched keeps focus where it is)
         UIManager.setState("in-room");
-        if (!focused || focused === document.body || focused.closest("#joinForm, .left-room")) UIManager.appUI.muteButton.focus();
+        const focused = document.activeElement;
+        if (UIManager.focusAfterJoin && (!focused || focused === document.body)) UIManager.appUI.muteButton.focus();
+        UIManager.focusAfterJoin = false;
         const others = memberCount - 1;
         if (wasReconnecting) {
             Status.flash("Back online.");

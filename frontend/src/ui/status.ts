@@ -9,6 +9,8 @@ interface Message {
     text: string;
     tone: Tone;
     priority: number;
+    /** short label shown in front of the text, such as "SOUND OFF" */
+    tag?: string;
 }
 
 /** Message priorities: a higher one hides the lower ones until it is cleared */
@@ -31,11 +33,13 @@ function render() {
     if (line.textContent !== (top?.text ?? "")) line.textContent = top?.text ?? "";
     if (top && top.tone !== "info") line.dataset.tone = top.tone;
     else delete line.dataset.tone;
+    if (top?.tag) line.dataset.tag = top.tag;
+    else delete line.dataset.tag;
 }
 
 export const Status = {
-    set(key: string, text: string, priority: number, tone: Tone = "info") {
-        messages.set(key, {text, tone, priority});
+    set(key: string, text: string, priority: number, tone: Tone = "info", tag?: string) {
+        messages.set(key, {text, tone, priority, tag});
         render();
     },
     clear(key: string) {
