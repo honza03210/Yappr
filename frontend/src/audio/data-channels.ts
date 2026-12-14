@@ -1,17 +1,14 @@
-import {ClientPositions, finiteOrZero, Position} from "../position/client-positions";
+import {finiteOrZero, Position} from "../position/client-positions";
 import type {Signaling} from "../signaling/signaling";
 
 /**
  * Binding positions data stream to actual position objects to read from
  * @param dc
- * @param id
- * @param clientPositions
- * @param peerPositions
- * @constructor
+ * @param id the peer's id
+ * @param signaling
  */
-export function BindPositionsChannel(dc: RTCDataChannel, id: string, clientPositions: ClientPositions, peerPositions: {
-    [p: string]: Position
-}, signaling: Signaling) {
+export function BindPositionsChannel(dc: RTCDataChannel, id: string, signaling: Signaling) {
+    const {clientPositions, peerPositions} = signaling;
     // GAME_EVENT messages from the game are forwarded to this channel by ClientPositions
     // (a single listener there survives reconnections of the game websocket)
     clientPositions.gameEventChannels.add(dc);

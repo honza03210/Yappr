@@ -171,3 +171,19 @@ test("autojoin without a user gesture asks for a click to enable sound", async (
     await page.waitForFunction(() => window.__resumed && document.getElementById("errorMsg").innerText === "", {timeout: 5000});
     await page.close();
 });
+
+test("retrying after a wrong password sends a single join", async () => {
+    const alice = await openPeer(browser, {...room("retry"), username: "alice"});
+    await sleep(500);
+    const bob = await openPeer(browser, {...room("retry"), username: "bob", password: "wrong"});
+    await bob.waitForFunction(() => document.getElementById("errorMsg").innerText === "Invalid password", {timeout: 10000});
+    await bob.$eval("#password", e => e.value = "pw");
+    await bob.click("#joinRoomButton");
+    await waitConnected(bob);
+    await sleep(1500);
+    // a duplicate join would be answered with "You are already connected to a room"
+    assert.equal(await bob.$eval("#errorMsg", e => e.innerText), "Invalid password");
+    assert.equal(await bob.$eval("#joinRoomButton", e => getComputedStyle(e).display), "none");
+    await alice.close();
+    await bob.close();
+});

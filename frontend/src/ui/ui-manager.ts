@@ -1,10 +1,6 @@
 import type {AppUI} from "../interfaces/app-ui";
-import {PeerConnection} from "../audio/peer-connection";
 import {RoomJoin} from "../signaling/handlers";
-import {io, type Socket} from "socket.io-client";
-import {ServerConfig} from "../configs/server-config";
 import {Signaling} from "../signaling/signaling";
-import {ClientPositions, Position} from "../position/client-positions";
 import {BindStreamAnimation} from "./visualization";
 import * as jdenticon from "jdenticon";
 import {getUrlParam} from "../configs/url-params";
@@ -86,27 +82,16 @@ export class UIManager {
 
     /**
      * Binds the logic that has to happen before and after "Initialize" button click
-     * @param peerConnections
-     * @param peerPositions
-     * @param positionsSocket
+     * @param signaling
      * @constructor
      */
-    static async EnableInitButton(peerConnections: { [p: string]: PeerConnection }, peerPositions: {
-        [p: string]: Position
-    }, positionsSocket: ClientPositions) {
-        const comm: Socket = io(ServerConfig.url, {
-            transports: ['websocket', 'polling'],
-            withCredentials: true,
-        });
-
-        let signaling: Signaling = new Signaling(comm);
-        comm.on("disconnect", () => {
+    static async EnableInitButton(signaling: Signaling) {
+        signaling.transport.communicator.on("disconnect", () => {
             if (signaling.joinPayload) {
                 UIManager.appUI.errorMsgLabel.innerText = RECONNECTING_MESSAGE;
             }
         });
         signaling.Send({type: "listRooms", payload: {}});
-        signaling.BindEvents({}, peerConnections, {}, positionsSocket);
 
         // connection statistics are collected only when the page is opened with the "stats" parameter
         if (UIManager.collectStats) {
@@ -121,7 +106,7 @@ export class UIManager {
         initButton.addEventListener('click', async e => {
             try {
                 await this.initAudio();
-                this.EnableJoinButton(peerConnections, peerPositions, positionsSocket, signaling);
+                this.EnableJoinButton(signaling);
                 initButton.style.display = "none";
                 if (UIManager.autoJoin) {
                     (document.getElementById("joinRoomButton") as HTMLButtonElement).click();
@@ -139,8 +124,9 @@ export class UIManager {
      * Initializes the user audio and its visualization
      */
     static async initAudio() {
-        this.appUI.audioCtx = new AudioContext();
-        this.ensureAudioRunning(this.appUI.audioCtx);
+        const audioCtx = new AudioContext();
+        this.appUI.audioCtx = audioCtx;
+        this.ensureAudioRunning(audioCtx);
         // voice processing is on by default - without it, anyone on speakers echoes everyone else back.
         // Headphone users can turn it off for more natural, stereo sound.
         const processing = (document.getElementById("voiceProcessing") as HTMLInputElement | null)?.checked ?? true;
@@ -156,7 +142,7 @@ export class UIManager {
                     sampleSize: 16,
                 }
             })
-        BindStreamAnimation(stream, this.appUI.audioCtx!);
+        BindStreamAnimation(stream, audioCtx);
         this.appUI.localAudioStream = stream;
         (document.getElementById("voiceProcessing")?.parentElement as HTMLElement | null)?.style.setProperty("display", "none");
         this.EnableMuteButton(stream);
@@ -226,22 +212,18 @@ export class UIManager {
 
     /**
      * Binds the logic for clicking the "Join" button and makes it visible
-     * @param peerConnections
-     * @param peerPositions
-     * @param positionsSocket
      * @param signaling
      * @constructor
      */
-    static EnableJoinButton(peerConnections: { [p: string]: PeerConnection }, peerPositions: {
-                                [p: string]: Position
-                            }, positionsSocket: ClientPositions,
-                            signaling: Signaling) {
+    static EnableJoinButton(signaling: Signaling) {
         let joinButton = document.getElementById("joinRoomButton") as HTMLButtonElement;
 
+        // bound once - this is called again after every failed join
         if (!this.buttonsBound) {
+            this.buttonsBound = true;
             joinButton.addEventListener('click', e => {
                 joinButton.style.display = "none";
-                RoomJoin(signaling, peerConnections, peerPositions, positionsSocket);
+                RoomJoin(signaling);
             });
         }
         joinButton.style.display = "block";
@@ -255,10 +237,10 @@ export class UIManager {
     static EnableDisconnectButton(signaling: Signaling) {
         let disconnectButton = document.getElementById("leaveRoomButton") as HTMLButtonElement;
 
-        disconnectButton.addEventListener('click', async e => {
+        disconnectButton.onclick = () => {
             signaling.Send({type: "roomLeave"});
             window.location.reload();
-        })
+        };
 
         disconnectButton.style.display = "block";
     }

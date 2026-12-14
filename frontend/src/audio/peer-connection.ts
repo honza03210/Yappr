@@ -92,21 +92,14 @@ const ICE_RESTART_CHECK_MS = 10000;
 /**
  * Handles the init. of the PeerConnection - Getting audio, setting up the visualization, binding ICE exchange events and data streams
  * @param signaling
- * @param id
- * @param peerConnections
- * @param peerPositions
- * @param clientPositions
- * @param offer
+ * @param id the peer's id
+ * @param offer whether this side creates the offer (and the data channel)
  * @param username
  * @param pfpUrl
- * @constructor
+ * @returns the new connection, or undefined if one to this peer already exists
  */
-export async function InitPeerConnection(signaling: Signaling, id: string, peerConnections: {
-    [p: string]: PeerConnection
-}, peerPositions: {
-    [p: string]: Position
-}, clientPositions: ClientPositions, offer: boolean, username: string, pfpUrl: string) {
-    if (id in peerConnections) {
+export function InitPeerConnection(signaling: Signaling, id: string, offer: boolean, username: string, pfpUrl: string): PeerConnection | undefined {
+    if (id in signaling.peerConnections) {
         console.error("id already in peer connections")
         return;
     }
@@ -115,7 +108,7 @@ export async function InitPeerConnection(signaling: Signaling, id: string, peerC
         iceServers: signaling.IceServers,
         iceTransportPolicy: "all"
     });
-    clientPositions.SendServerEvent(`PLAYER_JOIN;${username};${id}`);
+    signaling.clientPositions.SendServerEvent(`PLAYER_JOIN;${username};${id}`);
     try {
         let [remoteAudio, remoteVideo] = CreatePeerUI(id, pfpUrl, username);
         let stream = UIManager.appUI.localAudioStream!
@@ -127,12 +120,12 @@ export async function InitPeerConnection(signaling: Signaling, id: string, peerC
         // Positions data stream init.
         if (offer) {
             let dc = peerConnection.createDataChannel("positions", {ordered: false, maxRetransmits: 0});
-            BindPositionsChannel(dc, id, clientPositions, peerPositions, signaling);
+            BindPositionsChannel(dc, id, signaling);
         } else {
             peerConnection.ondatachannel = (e) => {
                 if (e.channel.label == "positions") {
                     let dc = e.channel;
-                    BindPositionsChannel(dc, id, clientPositions, peerPositions, signaling);
+                    BindPositionsChannel(dc, id, signaling);
                 }
             };
         }
@@ -153,9 +146,8 @@ export async function InitPeerConnection(signaling: Signaling, id: string, peerC
             peerConnection.EnableIceRestart(signaling, id);
         }
 
-        let pannerInterval: number | undefined;
-        peerConnection.ontrack = async ev => {
-            pannerInterval = HandleNewReceivedStream(ev.streams[0], remoteAudio, remoteVideo, id, clientPositions, peerPositions, signaling);
+        peerConnection.ontrack = ev => {
+            HandleNewReceivedStream(ev.streams[0], remoteAudio, remoteVideo, id, signaling);
         };
 
         if (UIManager.collectStats) {
@@ -165,7 +157,8 @@ export async function InitPeerConnection(signaling: Signaling, id: string, peerC
     } catch (e) {
         console.error(e);
     }
-    peerConnections[id] = peerConnection;
+    signaling.peerConnections[id] = peerConnection;
+    return peerConnection;
 }
 
 function InitStatsInterval(signaling: Signaling, peerConnection: PeerConnection, id: string) {
@@ -193,10 +186,7 @@ function InitStatsInterval(signaling: Signaling, peerConnection: PeerConnection,
                 }
             });
 
-            if (!signaling.peerStats![id]) {
-                signaling.peerStats![id] = [];
-            }
-            signaling.peerStats![id].push(sample);
+            (signaling.peerStats[id] ??= []).push(sample);
         } catch (e: any) {
             console.error(e);
         }
