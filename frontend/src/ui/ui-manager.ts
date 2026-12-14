@@ -6,7 +6,7 @@ import {getUrlParam} from "../configs/url-params";
 import {createAvatar, PeerRow} from "./peer-row";
 import {Priority, setFavicon, setTitle, Status} from "./status";
 
-export const RECONNECTING_MESSAGE = "Lost connection to the server, reconnecting…";
+const RECONNECTING_MESSAGE = "Lost connection to the server, reconnecting…";
 const SOUND_MESSAGE = "Click anywhere on this page to hear the others. Your browser blocks sound until you do.";
 
 /**
@@ -334,7 +334,10 @@ export class UIManager {
         if (!/^user-[a-z0-9]{8}$/.test(name)) storeName(name);
         document.getElementById("selfName")!.textContent = name;
         document.getElementById("selfAvatar")!.replaceChildren(createAvatar(name, UIManager.pfpUrl));
+        // the join form just disappeared: keep keyboard focus on the page's main control instead of losing it
+        const focused = document.activeElement;
         UIManager.setState("in-room");
+        if (!focused || focused === document.body || focused.closest("#joinForm, .left-room")) UIManager.appUI.muteButton.focus();
         const others = memberCount - 1;
         if (wasReconnecting) {
             Status.flash("Back online.");

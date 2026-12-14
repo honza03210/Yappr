@@ -44,9 +44,6 @@ export const Status = {
     has(key: string) {
         return messages.has(key);
     },
-    text(key: string) {
-        return messages.get(key)?.text;
-    },
     /** A short-lived notice such as "Alex joined" */
     flash(text: string, ms = 6000) {
         clearTimeout(flashTimer);

@@ -26,7 +26,7 @@ export class PeerRow {
 
     constructor(readonly id: string, readonly username: string, pfpUrl: string) {
         const li = document.createElement("li");
-        li.className = "peer roomBound";
+        li.className = "peer";
         li.id = "peerContainer-" + id;
         li.dataset.conn = "connecting";
         li.dataset.bars = "0";

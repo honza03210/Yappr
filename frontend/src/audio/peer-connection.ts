@@ -1,6 +1,5 @@
 import {Signaling} from "../signaling/signaling";
 import {CreatePeerUI, UIManager} from "../ui/ui-manager";
-import {ClientPositions, Position} from "../position/client-positions";
 import {BindPositionsChannel} from "./data-channels";
 import {StatSample} from "./stat-sample";
 import {HandleNewReceivedStream} from "./stream-handling";

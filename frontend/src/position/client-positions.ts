@@ -170,8 +170,8 @@ export class ClientPositions extends Position {
         if (!(communicator instanceof WebSocket)) return;
 
         communicator.addEventListener("error", (error: any) => {
-            // "close" always follows, reconnection is handled there
-            console.error("Positions WebSocket error:", error);
+            // expected whenever no game is running; "close" always follows and reconnects, the page shows the link state
+            console.debug("Positions WebSocket error:", error);
         });
 
         communicator.addEventListener("close", () => {
