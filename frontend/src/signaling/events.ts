@@ -26,7 +26,7 @@ const eventHandlers: { [name: string]: EventHandler } = {
     },
 
     roomConnected: (_, data) => {
-        UIManager.onJoined(Number(data?.memberCount) || 1);
+        UIManager.onJoined(Number(data?.memberCount) || 1, typeof data?.roomID === "string" ? data.roomID : undefined);
     },
 
     userDisconnected: (signaling, data) => {

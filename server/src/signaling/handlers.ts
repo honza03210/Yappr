@@ -1,6 +1,6 @@
 import type {Server, Socket} from "socket.io";
 import argon2id from "argon2";
-import {type Room, RoomState} from "./state.js";
+import {type Room, roomKey, RoomState} from "./state.js";
 import {sendUserCredentials} from "./credentials.js";
 import {ConcurrencyLimiter, KeyedRateLimiter} from "./rate-limit.js";
 import {parseCandidate, parseDest, parseJoin, parseSessionDescription} from "./validation.js";
@@ -27,7 +27,7 @@ export function listRooms(state: RoomState, socket: Socket, repeat: boolean): vo
     socket.emit("listRooms", {
         roomsList: [...state.rooms.entries()]
             .filter(([, room]) => room.listed && room.members.size > 0)
-            .map(([roomID, room]) => ({roomID, numberOfUsers: room.members.size}))
+            .map(([, room]) => ({roomID: room.name, numberOfUsers: room.members.size}))
     });
     if (repeat) {
         setTimeout(() => listRooms(state, socket, true), 5000);
@@ -59,7 +59,8 @@ export async function handleJoin(state: RoomState, socket: Socket, data: unknown
         return;
     }
 
-    const {roomId, name, password, pfpUrl} = join;
+    const {name, password, pfpUrl} = join;
+    const roomId = roomKey(join.roomId);
     socket.data.joining = true;
     let room: Room | undefined;
     try {
@@ -67,7 +68,7 @@ export async function handleJoin(state: RoomState, socket: Socket, data: unknown
         let hash: string | null;
         if (!room) {
             // room doesn't exist -> create it now (synchronously), its password is set by this first user
-            room = {members: new Map(), passwordHash: hashLimiter.run(() => argon2id.hash(password)), listed: password === ""};
+            room = {name: join.roomId, members: new Map(), passwordHash: hashLimiter.run(() => argon2id.hash(password)), listed: password === ""};
             state.rooms.set(roomId, room);
             hash = await room.passwordHash;
         } else {
@@ -103,7 +104,7 @@ export async function handleJoin(state: RoomState, socket: Socket, data: unknown
         await socket.join(roomId);
 
         socket.broadcast.to(roomId).emit("PeerJoined", {id: socket.id, username: name, pfpUrl});
-        socket.emit("roomConnected", {selfID: socket.id, roomID: roomId, memberCount: room.members.size});
+        socket.emit("roomConnected", {selfID: socket.id, roomID: room.name, memberCount: room.members.size});
         await sendUserCredentials(socket, name);
         setTimeout(() => listUserIDs(state, socket, roomId), 5000);
     } catch (err) {

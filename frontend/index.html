@@ -27,17 +27,20 @@
     <div class="band-title">
         <h1 id="channelName" dir="auto">Tune in</h1>
         <p class="band-count" id="peopleCount" hidden><b id="peopleNumber">1</b> <span id="peopleWord">person</span> here</p>
+        <p class="band-count band-off">Off air</p>
     </div>
     <div class="band-meta">
         <span class="wordmark">Yappr</span>
-        <span class="chip" id="gameLink" data-linked="false">
+        <button type="button" class="chip" id="gameLink" data-linked="false">
             <svg class="icon" aria-hidden="true"><use href="#i-link"/></svg>
             <span id="gameLinkText">No game linked</span>
-        </span>
+        </button>
     </div>
 </header>
 
-<div class="status" id="statusLine" role="status" aria-live="polite"></div>
+<div class="status" id="statusLine"></div>
+<!-- screen readers hear events and problems, not the standing line under the band -->
+<div class="sr-only" id="statusAnnounce" role="status" aria-live="polite"></div>
 
 <main class="body">
     <section class="people" aria-labelledby="peopleHeading">
@@ -56,7 +59,6 @@
                 <button type="button" class="key-secondary copy-invite">
                     <svg class="icon" aria-hidden="true"><use href="#i-link"/></svg> Copy invite link
                 </button>
-                <p class="empty-note" id="gameNote">No game linked yet, so everyone will sound equally loud. Start your game with its Yappr integration to hear people by distance.</p>
             </div>
         </div>
     </section>
@@ -65,12 +67,13 @@
         <form class="join" id="joinForm" novalidate aria-describedby="errorMsg">
             <h2 class="section-label">Join a room</h2>
             <label class="field">
-                <span>Your name</span>
+                <span>Your name <em>optional</em></span>
                 <input type="text" id="name" maxlength="32" autocomplete="nickname" spellcheck="false" placeholder="How others see you">
             </label>
             <label class="field">
                 <span>Room</span>
-                <input type="text" id="roomID" maxlength="64" autocomplete="off" spellcheck="false" required aria-describedby="roomHint">
+                <input type="text" id="roomID" maxlength="64" autocomplete="off" spellcheck="false" required aria-describedby="roomHint" list="openRoomNames">
+                <datalist id="openRoomNames"></datalist>
                 <small class="field-hint" id="roomHint">Same name as your friends. A new name starts a new room.</small>
             </label>
             <label class="field">
@@ -81,11 +84,12 @@
             <label class="check">
                 <input type="checkbox" id="voiceProcessing" checked aria-describedby="vpHint">
                 <span>Echo cancellation
-                    <small id="vpHint">Leave on unless everyone uses headphones; speakers would echo for others.</small>
+                    <small id="vpHint">Turn off only if you use headphones. On speakers, others would hear an echo of themselves.</small>
                 </span>
             </label>
             <p class="error" id="errorMsg" role="alert"></p>
             <button type="submit" id="joinRoomButton" class="key-primary">Join</button>
+            <button type="button" id="cancelJoinButton" class="quiet">Cancel</button>
             <p class="fine">Your browser will ask to use your microphone.</p>
         </form>
 
@@ -94,20 +98,22 @@
                 <span class="avatar" id="selfAvatar"></span>
                 <span><span class="you-name" id="selfName" dir="auto"></span><span class="you-sub">You</span></span>
             </div>
-            <button type="button" id="muteButton" class="mic-key" aria-pressed="false" aria-keyshortcuts="M">
+            <button type="button" id="muteButton" class="mic-key" aria-pressed="false" aria-keyshortcuts="M" aria-label="Mute microphone">
                 <span class="mic-icon"><svg class="icon"><use href="#i-mic"/></svg></span>
                 <span class="mic-label">Mic on</span>
                 <span class="mic-hint">Press M to mute</span>
                 <span class="meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
             </button>
             <label class="check">
-                <input type="checkbox" id="voiceProcessingLive" checked>
+                <input type="checkbox" id="voiceProcessingLive" checked aria-describedby="vpLiveHint">
                 <span>Echo cancellation
-                    <small>Turn off only with headphones.</small>
+                    <small id="vpLiveHint">Turn off only if you use headphones. On speakers, others would hear an echo of themselves.</small>
                 </span>
             </label>
             <div class="you-actions">
-                <button type="button" class="quiet copy-invite">Copy invite link</button>
+                <button type="button" class="key-secondary copy-invite">
+                    <svg class="icon" aria-hidden="true"><use href="#i-link"/></svg> Copy invite link
+                </button>
                 <button type="button" id="downloadStatsButton" class="quiet hidden">Download statistics</button>
                 <button type="button" id="leaveRoomButton" class="leave">
                     <svg class="icon" aria-hidden="true"><use href="#i-leave"/></svg> Leave room

@@ -90,6 +90,14 @@ button { cursor: pointer; }
 }
 
 .icon-sprite { display: none; }
+.sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
 .icon {
     width: 1.25rem;
     height: 1.25rem;
@@ -137,6 +145,16 @@ button { cursor: pointer; }
     font: 600 var(--t-lead)/1 var(--font-ui);
     white-space: nowrap;
 }
+.band-off { display: none; }
+body[data-state="left"] .band-off { display: block; }
+/* after leaving, the band goes dark: a glance must not read as "still in the room" */
+body[data-state="left"] .band {
+    background: var(--panel);
+    color: var(--text-faint);
+    border-bottom: 1px solid var(--seam);
+}
+body[data-state="left"] .band-off { color: var(--text-soft); }
+body[data-state="left"] .chip[data-linked="true"] { background: none; border-color: var(--seam-strong); color: var(--text-soft); }
 .band-count b {
     font: 800 var(--t-key)/1 var(--font-label);
     margin-right: 0.15em;
@@ -162,9 +180,13 @@ button { cursor: pointer; }
     gap: var(--s2);
     padding: 0.375rem var(--s3);
     border: 2px solid var(--label-ink-soft);
+    background: none;
     color: var(--label-ink-soft);
     font: 600 var(--t-small)/1.2 var(--font-ui);
 }
+/* before joining, "no game linked" is not a fault: only a linked game is worth showing */
+body[data-state="idle"] .chip[data-linked="false"],
+body[data-state="left"] .chip[data-linked="false"] { visibility: hidden; }
 .chip[data-linked="true"] {
     border-color: var(--label-ink);
     background: var(--label-ink);
@@ -252,6 +274,8 @@ body[data-state="reconnecting"] .join,
 body[data-state="left"] .join { display: none; }
 body:not([data-state="idle"]):not([data-state="left"]) .pre-join { display: none; }
 body[data-state="left"] .left-room { display: flex; }
+#cancelJoinButton { display: none; }
+body[data-state="joining"] #cancelJoinButton { display: block; }
 
 /* ---------- open rooms ---------- */
 
@@ -310,8 +334,6 @@ body[data-state="left"] .left-room { display: flex; }
 .empty p { max-width: 62ch; }
 .empty b { color: var(--text); }
 .empty .key-secondary { margin-top: var(--s5); }
-.empty-note { margin-top: var(--s5); font-size: var(--t-small); color: var(--text-faint); }
-body[data-linked="true"] .empty-note { display: none; }
 
 .key-secondary {
     min-height: 3rem;
@@ -376,7 +398,9 @@ body:not([data-state="in-room"]) #peersEmpty { display: none; }
     visibility: hidden;
 }
 .peer[data-speaking="true"] .on-air-tag { visibility: visible; }
-.peer[data-muted="true"] .on-air-tag { background: var(--seam-strong); color: var(--text-soft); }
+.peer[data-muted="true"] .on-air-tag,
+.peer[data-bars="0"] .on-air-tag,
+.peer[data-sound="off"] .on-air-tag { background: var(--seam-strong); color: var(--text-soft); }
 
 .bars {
     grid-area: bars;
@@ -417,6 +441,8 @@ body:not([data-state="in-room"]) #peersEmpty { display: none; }
 .peer[data-conn] .bars i:nth-child(3) { animation-delay: 0.25s; }
 .peer[data-conn] .bars i:nth-child(4) { animation-delay: 0.375s; }
 .peer[data-conn] .bars i:nth-child(5) { animation-delay: 0.5s; }
+/* the browser blocks sound: no bar may claim you hear them */
+.peer[data-sound="off"] .bars i:nth-child(n) { background: var(--seam); }
 @keyframes scan {
     0% { background: var(--text-faint); }
     20% { background: none; }
@@ -477,7 +503,9 @@ input[type="text"]:focus-visible, input[type="password"]:focus-visible {
     border-color: var(--label);
     box-shadow: inset 0 0 0 1px var(--label);
 }
-input[aria-invalid="true"] { border-color: var(--problem); }
+input[aria-invalid="true"],
+input[aria-invalid="true"]:focus-visible { border-color: var(--problem); }
+input[aria-invalid="true"]:focus-visible { box-shadow: inset 0 0 0 1px var(--problem); }
 
 .check {
     display: grid;
@@ -592,8 +620,9 @@ input[aria-invalid="true"] { border-color: var(--problem); }
 .mic-key[aria-pressed="true"] .meter i.lit { background: var(--seam-strong); }
 
 .you-actions {
-    margin-top: auto;
-    padding-top: var(--s6);
+    margin-top: var(--s2);
+    padding-top: var(--s5);
+    border-top: 1px solid var(--seam);
     display: flex;
     flex-direction: column;
     gap: var(--s3);
@@ -646,10 +675,14 @@ input[aria-invalid="true"] { border-color: var(--problem); }
     .bars i { width: 0.5rem; }
     .dist { font-size: var(--t-lead); }
     .peer-mute { width: var(--hit); height: var(--hit); }
+    /* no room for a tag beside long names: the avatar lights up instead, so rows keep one height */
+    .on-air-tag { display: none; }
+    .peer[data-speaking="true"] .avatar { outline: 3px solid var(--on-air); outline-offset: -3px; }
+    .peer[data-speaking="true"]:is([data-muted="true"], [data-bars="0"], [data-sound="off"]) .avatar { outline-color: var(--seam-strong); }
 
     /* the mic key is a bar along the bottom edge, always in thumb reach */
     body[data-state="in-room"],
-    body[data-state="reconnecting"] { padding-bottom: 6.5rem; }
+    body[data-state="reconnecting"] { padding-bottom: calc(6.5rem + env(safe-area-inset-bottom)); }
     .you { gap: var(--s4); }
     .you .mic-key {
         position: fixed;
@@ -674,7 +707,9 @@ input[aria-invalid="true"] { border-color: var(--problem); }
     .room-row:hover .room-go { border-color: var(--label); }
     .key-secondary:hover { background: var(--label); color: var(--label-ink); }
     .peer-mute:hover { border-color: var(--text-soft); }
-    input[type="text"]:hover, input[type="password"]:hover { border-color: var(--text-soft); }
+    .chip:hover { border-color: var(--label-ink); color: var(--label-ink); }
+    .chip[data-linked="true"]:hover { background: var(--label-ink-soft); border-color: var(--label-ink-soft); color: var(--label); }
+    input[type="text"]:not([aria-invalid="true"]):hover, input[type="password"]:not([aria-invalid="true"]):hover { border-color: var(--text-soft); }
     .key-primary:hover { background: var(--label-bright); }
     .quiet:hover { color: var(--text); border-color: var(--text-faint); }
     .leave:hover { background: var(--problem-ground); border-color: var(--problem); }
@@ -690,6 +725,22 @@ input[aria-invalid="true"] { border-color: var(--problem); }
     .peer { min-height: 4rem; padding: var(--s2) 0; }
     .mic-key { padding: var(--s3) var(--s4); }
     .mic-label { font-size: var(--t-title); }
+}
+
+/* short phones (landscape): the mic bar shrinks to one line so the people list keeps the screen */
+@media (max-width: 60rem) and (max-height: 34rem) {
+    body[data-state="in-room"],
+    body[data-state="reconnecting"] { padding-bottom: calc(3.75rem + env(safe-area-inset-bottom)); }
+    .you .mic-key {
+        grid-template-areas: "icon label meter";
+        padding-block: var(--s2) calc(var(--s2) + env(safe-area-inset-bottom));
+    }
+    .you .mic-hint { display: none; }
+    .mic-icon .icon { width: 1.75rem; height: 1.75rem; }
+    .mic-key .meter { height: 1.25rem; }
+    #channelName, #channelName[data-size] { font-size: var(--t-key); }
+    .band { flex-wrap: nowrap; align-items: center; padding-block: var(--s2); }
+    .band-meta { order: 0; width: auto; gap: var(--s4); }
 }
 
 @media (prefers-reduced-motion: reduce) {

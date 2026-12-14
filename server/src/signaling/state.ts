@@ -3,6 +3,8 @@ import type {Socket} from "socket.io";
 export type RoomMember = { username: string, pfpUrl: string };
 
 export type Room = {
+    /** the name as the first person typed it; rooms are found by roomKey(), ignoring case */
+    name: string,
     members: Map<string, RoomMember>,
     // argon2 hash of the room password - a promise, so that it is registered synchronously by the
     // creator and concurrent joiners wait for it instead of racing to set their own password
@@ -10,6 +12,11 @@ export type Room = {
     // rooms with a password are private - they are not shown in the public room list
     listed: boolean,
 };
+
+/** Room names ignore case and Unicode composition: "Castle" and "castle" are the same room */
+export function roomKey(roomId: string): string {
+    return roomId.normalize("NFC").toLowerCase();
+}
 
 /**
  * All signaling state. Maps are used instead of plain objects so that user-controlled keys
