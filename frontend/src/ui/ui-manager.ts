@@ -21,6 +21,10 @@ interface OpenRoom {
 }
 
 const ROOM_HINT = "Same name as your friends. A new name starts a new room.";
+const GENERATED_NAME = /^user-[a-z0-9]{8}$/;
+/** touch screens have no M key to press */
+const touchOnly = () => matchMedia("(hover: none)").matches;
+let roomHintTimer: ReturnType<typeof setTimeout> | undefined;
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -64,7 +68,8 @@ export class UIManager {
             localAudioStream: undefined,
         };
         UIManager.pfpUrl = getUrlParam("pfp_url") ?? "";
-        UIManager.refreshChrome();
+        UIManager.setMuted(false);
+        UIManager.setGameLinked(false, true);
     }
 
     /**
@@ -109,9 +114,11 @@ export class UIManager {
             void UIManager.Join();
         });
         ui.roomIDInput.addEventListener("input", () => {
-            UIManager.updateRoomHint();
+            UIManager.updateRoomHint(false);
             UIManager.clearJoinFailure();
         });
+        ui.roomIDInput.addEventListener("change", () => UIManager.updateRoomHint());
+        document.getElementById("gameLink")!.addEventListener("click", () => Status.flash(gameLinkExplanation(UIManager.gameLinked), 10000));
         ui.passwordInput.addEventListener("input", () => ui.passwordInput.removeAttribute("aria-invalid"));
 
         ui.muteButton.addEventListener("click", () => UIManager.setMuted(!UIManager.muted));
@@ -325,6 +332,7 @@ export class UIManager {
     static ensureAudioRunning(audioCtx: AudioContext) {
         if (audioCtx.state !== "suspended" || UIManager.soundLocked) return;
         UIManager.soundLocked = true;
+        UIManager.peers.forEach(row => row.setSoundOff(true));
         Status.set("sound", SOUND_MESSAGE, Priority.sound, "attention", "SOUND OFF");
         UIManager.refreshChrome();
         const onClick = async (event: MouseEvent | KeyboardEvent) => {
@@ -334,6 +342,7 @@ export class UIManager {
             document.removeEventListener("keydown", onClick);
             await audioCtx.resume();
             UIManager.soundLocked = false;
+            UIManager.peers.forEach(row => row.setSoundOff(false));
             Status.clear("sound");
             UIManager.refreshChrome();
         };
@@ -350,7 +359,8 @@ export class UIManager {
         const button = UIManager.appUI.muteButton;
         button.setAttribute("aria-pressed", String(muted));
         button.querySelector(".mic-label")!.textContent = muted ? "Muted" : "Mic on";
-        button.querySelector(".mic-hint")!.textContent = muted ? "Nobody hears you. Press M to talk" : "Press M to mute";
+        const key = touchOnly() ? "Tap" : "Press M";
+        button.querySelector(".mic-hint")!.textContent = muted ? `Nobody hears you. ${key} to talk` : `${key} to mute`;
         button.querySelector("use")!.setAttribute("href", muted ? "#i-mic-off" : "#i-mic");
         UIManager.refreshChrome();
     }
@@ -395,7 +405,8 @@ export class UIManager {
         UIManager.showFormError("");
         UIManager.appUI.passwordInput.removeAttribute("aria-invalid");
         const name = UIManager.appUI.nameInput.value;
-        if (!/^user-[a-z0-9]{8}$/.test(name)) storeName(name);
+        const generated = GENERATED_NAME.test(name);
+        if (!generated) storeName(name);
         document.getElementById("selfName")!.textContent = name;
         document.getElementById("selfAvatar")!.replaceChildren(createAvatar(name, UIManager.pfpUrl));
         // the user's Join / Rejoin button just disappeared: keep keyboard focus on the page's main control
@@ -405,12 +416,14 @@ export class UIManager {
         if (UIManager.focusAfterJoin && (!focused || focused === document.body)) UIManager.appUI.muteButton.focus();
         UIManager.focusAfterJoin = false;
         const others = memberCount - 1;
+        // nobody typed a name, so one was made up: say so, others see it
+        const as = generated ? ` as ${name}. Type a name before joining to pick your own` : "";
         if (wasReconnecting) {
             Status.flash("Back online.");
         } else if (others === 0) {
-            Status.flash(`You're the first one in ${UIManager.roomName}.`);
+            Status.flash(`You're the first one in ${UIManager.roomName}${as}.`, generated ? 12000 : 6000);
         } else {
-            Status.flash(`You're in ${UIManager.roomName} with ${plural(others, "other person", "other people")}.`);
+            Status.flash(`You're in ${UIManager.roomName} with ${plural(others, "other person", "other people")}${as}.`, generated ? 12000 : 6000);
         }
     }
 
@@ -470,6 +483,7 @@ export class UIManager {
     /** A connection to someone started: their row appears right away, in a connecting state */
     static addPeer(row: PeerRow) {
         UIManager.peers.set(row.id, row);
+        row.setSoundOff(UIManager.soundLocked);
         UIManager.appUI.peerContainer.append(row.root);
         if (UIManager.state === "in-room") Status.flash(`${row.username} joined.`);
         UIManager.refreshChrome();
@@ -494,17 +508,15 @@ export class UIManager {
         list.append(...sorted.map(row => row.root));
     }
 
-    static setGameLinked(linked: boolean) {
-        if (linked === UIManager.gameLinked) return;
+    static setGameLinked(linked: boolean, force = false) {
+        if (linked === UIManager.gameLinked && !force) return;
         const wasLinked = UIManager.gameLinked;
         UIManager.gameLinked = linked;
         const chip = document.getElementById("gameLink")!;
         chip.dataset.linked = String(linked);
         document.body.dataset.linked = String(linked);
         document.getElementById("gameLinkText")!.textContent = linked ? "Game linked" : "No game linked";
-        chip.title = linked
-            ? "Voices come from where people stand in the game"
-            : "Everyone plays at full volume until the game connects";
+        chip.setAttribute("aria-label", `${linked ? "Game linked" : "No game linked"}: what does this mean?`);
         UIManager.refreshChrome();
         if (wasLinked && !linked && UIManager.state === "in-room") {
             Status.flash("Lost the link to your game. Everyone plays at full volume until it's back.");
@@ -546,6 +558,11 @@ export class UIManager {
             li.querySelector("button")!.setAttribute("aria-label", `Join ${room.roomID}, ${people}`);
             return li;
         });
+        document.getElementById("openRoomNames")!.replaceChildren(...roomsList.map(room => {
+            const option = document.createElement("option");
+            option.value = room.roomID;
+            return option;
+        }));
         const current = Array.from(list.children);
         if (rows.length !== current.length || rows.some((li, i) => current[i] !== li)) {
             const focused = document.activeElement as HTMLElement | null;
@@ -562,16 +579,17 @@ export class UIManager {
         ui.passwordInput.value = "";
         UIManager.updateRoomHint();
         UIManager.clearJoinFailure();
-        if (!ui.nameInput.value.trim()) {
-            UIManager.showFormError("Type your name, then press Join.", ui.nameInput);
-            return;
-        }
         void UIManager.Join();
     }
 
-    /** Tells, while typing, whether the room exists - a typo would silently start an empty room */
-    static updateRoomHint() {
+    /**
+     * Tells whether the room exists - a typo would silently start an empty room. While typing, the
+     * "new room" warning waits for a pause instead of flashing on every keystroke.
+     */
+    static updateRoomHint(settled = true) {
         const ui = UIManager.appUI;
+        clearTimeout(roomHintTimer);
+        if (!settled) roomHintTimer = setTimeout(() => UIManager.updateRoomHint(), 700);
         const name = ui.roomIDInput.value.trim();
         const room = UIManager.openRooms.find(r => r.roomID.toLowerCase() === name.toLowerCase());
         ui.roomIDInput.removeAttribute("aria-invalid");
@@ -581,9 +599,12 @@ export class UIManager {
         } else if (room) {
             ui.roomHint.textContent = `${plural(room.numberOfUsers, "person", "people")} in this room now.`;
             delete ui.roomHint.dataset.tone;
-        } else {
+        } else if (settled) {
             ui.roomHint.textContent = "No open room with this name. Joining starts a new one, unless it has a password.";
             ui.roomHint.dataset.tone = "new";
+        } else {
+            ui.roomHint.textContent = ROOM_HINT;
+            delete ui.roomHint.dataset.tone;
         }
     }
 }
@@ -627,6 +648,12 @@ function createRoomRow(roomID: string): HTMLLIElement {
     return li;
 }
 
+function gameLinkExplanation(linked: boolean): string {
+    return linked
+        ? "Your game is sending your position: people sound louder the closer they stand to you, and come from their direction."
+        : "No game is sending your position, so everyone sounds equally loud. Start your game with its Yappr integration to hear people by distance.";
+}
+
 /** Server refusals in plain words, each with what to do next */
 function serverErrorText(message: string): string {
     if (message.startsWith("Room is full")) return `${message}. Try again when someone leaves, or start a new room.`;
@@ -656,7 +683,7 @@ function baseMessage(state: PageState, room: string, gameLinked: boolean): strin
         case "reconnecting":
             return gameLinked
                 ? "Voices come from where people stand in your game."
-                : "No game linked, so everyone plays at full volume.";
+                : "No game linked, so everyone plays at full volume. Start your game with its Yappr integration to hear people by distance.";
         default:
             return "";
     }

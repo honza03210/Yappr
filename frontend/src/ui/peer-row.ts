@@ -1,4 +1,9 @@
 import * as jdenticon from "jdenticon";
+import {getUrlParam} from "../configs/url-params";
+
+/** Distance unit of the game's coordinates; integrations whose units aren't metres pass distance_unit (empty hides it) */
+const DISTANCE_UNIT = getUrlParam("distance_unit") ?? "m";
+const SPOKEN_UNIT = DISTANCE_UNIT === "m" ? "metres" : DISTANCE_UNIT;
 
 export type ConnectionState = "connecting" | "live" | "reconnecting" | "failed";
 
@@ -6,7 +11,7 @@ const CONNECTION_TEXT: Record<ConnectionState, string> = {
     connecting: "Connecting…",
     live: "",
     reconnecting: "Connection dropped, reconnecting…",
-    failed: "Can't reach them. Still trying…",
+    failed: "Can't connect to them. Still trying; if it lasts, one of you should rejoin.",
 };
 
 /**
@@ -21,6 +26,8 @@ export class PeerRow {
     private readonly distText: HTMLSpanElement;
     private connection: ConnectionState = "connecting";
     private positionText = "";
+    /** the browser blocks all sound until the user clicks the page */
+    private soundOff = false;
     /** distance in game units, Infinity when unknown; used to sort the list */
     distance = Infinity;
 
@@ -66,6 +73,7 @@ export class PeerRow {
         this.muteButton.setAttribute("aria-pressed", "false");
         // a toggle: the name stays the same, aria-pressed carries the state
         this.muteButton.setAttribute("aria-label", `Mute ${username} for you`);
+        this.muteButton.title = "Mute for you only";
         this.muteButton.innerHTML =
             `<svg class="icon on" aria-hidden="true"><use href="#i-speaker"/></svg>`
             + `<svg class="icon off" aria-hidden="true"><use href="#i-speaker-off"/></svg>`;
@@ -95,6 +103,15 @@ export class PeerRow {
     setMuted(muted: boolean) {
         this.root.dataset.muted = String(muted);
         this.muteButton.setAttribute("aria-pressed", String(muted));
+        this.muteButton.title = muted ? "Unmute for you" : "Mute for you only";
+        this.render();
+    }
+
+    /** While the browser blocks sound, nothing on the row may claim you can hear them */
+    setSoundOff(off: boolean) {
+        if (off === this.soundOff) return;
+        this.soundOff = off;
+        this.root.dataset.sound = off ? "off" : "on";
         this.render();
     }
 
@@ -109,7 +126,12 @@ export class PeerRow {
         const text = distance === null ? "" : `${Math.round(distance)}`;
         if (this.distText.dataset.value !== text) {
             this.distText.dataset.value = text;
-            this.distText.innerHTML = distance === null ? "" : `${text}<small>m</small>`;
+            this.distText.textContent = text;
+            if (text && DISTANCE_UNIT) {
+                const unit = document.createElement("small");
+                unit.textContent = DISTANCE_UNIT;
+                this.distText.append(unit);
+            }
         }
         const positionText = distance === null
             ? "Full volume"
@@ -123,9 +145,10 @@ export class PeerRow {
     private render() {
         const muted = this.root.dataset.muted === "true";
         const text = CONNECTION_TEXT[this.connection]
+            || (this.soundOff ? "Sound off: click the page to hear" : "")
             || (muted ? "Muted for you" : this.positionText);
         if (this.stateText.textContent !== text) this.stateText.textContent = text;
-        const where = this.distance === Infinity ? "" : `, ${Math.round(this.distance)} metres away`;
+        const where = this.distance === Infinity ? "" : `, ${Math.round(this.distance)} ${SPOKEN_UNIT} away`;
         this.root.setAttribute("aria-label", `${this.username}${where}${text ? ". " + text : ""}`);
     }
 }

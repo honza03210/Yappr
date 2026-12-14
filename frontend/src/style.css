@@ -162,9 +162,13 @@ button { cursor: pointer; }
     gap: var(--s2);
     padding: 0.375rem var(--s3);
     border: 2px solid var(--label-ink-soft);
+    background: none;
     color: var(--label-ink-soft);
     font: 600 var(--t-small)/1.2 var(--font-ui);
 }
+/* before joining, "no game linked" is not a fault: only a linked game is worth showing */
+body[data-state="idle"] .chip[data-linked="false"],
+body[data-state="left"] .chip[data-linked="false"] { visibility: hidden; }
 .chip[data-linked="true"] {
     border-color: var(--label-ink);
     background: var(--label-ink);
@@ -312,8 +316,6 @@ body[data-state="joining"] #cancelJoinButton { display: block; }
 .empty p { max-width: 62ch; }
 .empty b { color: var(--text); }
 .empty .key-secondary { margin-top: var(--s5); }
-.empty-note { margin-top: var(--s5); font-size: var(--t-small); color: var(--text-faint); }
-body[data-linked="true"] .empty-note { display: none; }
 
 .key-secondary {
     min-height: 3rem;
@@ -378,7 +380,9 @@ body:not([data-state="in-room"]) #peersEmpty { display: none; }
     visibility: hidden;
 }
 .peer[data-speaking="true"] .on-air-tag { visibility: visible; }
-.peer[data-muted="true"] .on-air-tag { background: var(--seam-strong); color: var(--text-soft); }
+.peer[data-muted="true"] .on-air-tag,
+.peer[data-bars="0"] .on-air-tag,
+.peer[data-sound="off"] .on-air-tag { background: var(--seam-strong); color: var(--text-soft); }
 
 .bars {
     grid-area: bars;
@@ -419,6 +423,8 @@ body:not([data-state="in-room"]) #peersEmpty { display: none; }
 .peer[data-conn] .bars i:nth-child(3) { animation-delay: 0.25s; }
 .peer[data-conn] .bars i:nth-child(4) { animation-delay: 0.375s; }
 .peer[data-conn] .bars i:nth-child(5) { animation-delay: 0.5s; }
+/* the browser blocks sound: no bar may claim you hear them */
+.peer[data-sound="off"] .bars i:nth-child(n) { background: var(--seam); }
 @keyframes scan {
     0% { background: var(--text-faint); }
     20% { background: none; }
@@ -676,6 +682,8 @@ input[aria-invalid="true"] { border-color: var(--problem); }
     .room-row:hover .room-go { border-color: var(--label); }
     .key-secondary:hover { background: var(--label); color: var(--label-ink); }
     .peer-mute:hover { border-color: var(--text-soft); }
+    .chip:hover { border-color: var(--label-ink); color: var(--label-ink); }
+    .chip[data-linked="true"]:hover { background: var(--label-ink-soft); border-color: var(--label-ink-soft); color: var(--label); }
     input[type="text"]:hover, input[type="password"]:hover { border-color: var(--text-soft); }
     .key-primary:hover { background: var(--label-bright); }
     .quiet:hover { color: var(--text); border-color: var(--text-faint); }
