@@ -28,12 +28,10 @@
     --text-faint: #8a9099;
     /* meanings: orange is on air and nothing else, red is a problem */
     --on-air: #ff7a1a;
-    --on-air-deep: #c85a0a;
     --problem: #ff6b6b;
     --problem-ground: #3a1d1f;
     --problem-text: #ffd9d9;
     --problem-edge: #6b3434;
-    --ok: #8fd18a;
 
     --font-ui: "Barlow", system-ui, sans-serif;
     --font-label: "Barlow Condensed", "Arial Narrow", sans-serif;
