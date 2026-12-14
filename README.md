@@ -20,9 +20,15 @@ npm install
 npm run dev
 ```
 
-The ICE/TURN server list lives in ```./server/src/ice-server-array.ts``` and is exported as the ```IceServers``` array. Replace the entries there with your own (this should work for paid plans on [Metered](https://www.metered.ca/), for other TURN servers you may need to edit the source code).
+### TURN server (free, nothing to host)
+Without a TURN server, peers behind strict firewalls or symmetric NATs (some mobile networks, universities, corporate networks) can't connect. Both options below are hosted services with a free tier - copy ```server/.env.example``` to ```server/.env``` and fill in one of them:
 
-If you don't need the reliability of a TURN server, you can just copy a free STUN server array e.g. [here](https://gist.github.com/mondain/b0ec1cf5f60ae726202e) - choose less than 6 and put them into ```./server/src/ice-server-array.ts```, you can remove the username and credential attributes.
+- **[Cloudflare Realtime TURN](https://developers.cloudflare.com/realtime/turn/)** (recommended) - 1000 GB/month free. In the Cloudflare dashboard go to *Realtime -> TURN Server*, create a key and put its ID and API token into ```CLOUDFLARE_TURN_KEY_ID``` / ```CLOUDFLARE_TURN_KEY_API_TOKEN```.
+- **[Metered Open Relay](https://www.metered.ca/tools/openrelay/)** - 20 GB/month free. Sign up, create an app and put its domain (```yourapp.metered.live```) and API key into ```METERED_DOMAIN``` / ```METERED_API_KEY```.
+
+The server generates short-lived TURN credentials and hands them to clients - the secrets never reach the browser. The startup log says which provider is in use. If nothing is configured (or the provider is unreachable), the STUN-only list in ```./server/src/ice-server-array.ts``` is used, which is enough on LAN and for most home networks.
+
+Only TURN-relayed traffic counts towards the quota; most connections are direct and cost nothing.
 
 You may want to change the address used for the signaling server (default http://localhost:3001) -> ```./frontend/src/configs/server-config.ts```, then ```./server/src/index.ts```
 

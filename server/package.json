@@ -4,9 +4,9 @@
   "version": "1.0.0",
   "main": "index.js",
   "scripts": {
-    "dev": "tsc && node ./dist/index.js",
+    "dev": "tsc && node --env-file-if-exists=.env ./dist/index.js",
     "build": "tsc",
-    "prod": "node dist/index.js"
+    "prod": "node --env-file-if-exists=.env dist/index.js"
   },
   "keywords": [],
   "author": "",
@@ -30,6 +30,8 @@
     "@types/node": "^24.9.1",
     "@types/socket.io": "^3.0.1",
     "@types/ws": "^8.18.1"
-
+  },
+  "engines": {
+    "node": ">=22.9"
   }
 }
