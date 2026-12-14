@@ -2,7 +2,6 @@
   "name": "server",
   "type": "module",
   "version": "1.0.0",
-  "main": "index.js",
   "scripts": {
     "dev": "tsc && node --env-file-if-exists=.env ./dist/index.js",
     "build": "tsc",
@@ -17,19 +16,15 @@
     "argon2": "^0.44.0",
     "express": "^5.1.0",
     "express-rate-limit": "^8.2.1",
-    "nodemon": "^3.1.10",
     "socket.io": "^4.8.1",
-    "ts-node": "^10.9.2",
-    "typescript": "^5.9.3",
     "ws": "^8.18.3"
   },
   "devDependencies": {
-    "@types/argon2": "^0.14.1",
     "@types/express": "^5.0.3",
     "@types/node": "^24.9.1",
-    "@types/socket.io": "^3.0.1",
     "@types/ws": "^8.18.1",
-    "socket.io-client": "^4.8.4"
+    "socket.io-client": "^4.8.4",
+    "typescript": "^5.9.3"
   },
   "engines": {
     "node": ">=22.9"
