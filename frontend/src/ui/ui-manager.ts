@@ -83,6 +83,14 @@ export class UIManager {
                 Status.set("connection", RECONNECTING_MESSAGE, Priority.connection, "problem");
             }
         });
+        // the server can't be reached at all (down, offline, blocked): say so instead of waiting silently
+        const socket = signaling.transport.communicator;
+        socket.on("connect_error", () => {
+            if (!Status.has("connection")) {
+                Status.set("server", "Can't reach the Yappr server. Retrying…", Priority.connection, "problem");
+            }
+        });
+        socket.on("connect", () => Status.clear("server"));
         signaling.Send({type: "listRooms", payload: {}});
         // keep the open rooms fresh while someone is choosing one
         setInterval(() => {
@@ -149,6 +157,8 @@ export class UIManager {
         const channel = document.getElementById("channelName")!;
         const shownName = state === "idle" ? "Tune in" : roomName;
         if (channel.textContent !== shownName) channel.textContent = shownName;
+        // long room names step down so they don't push the page around
+        channel.dataset.size = shownName.length > 24 ? "s" : shownName.length > 12 ? "m" : "l";
 
         const countEl = document.getElementById("peopleCount")!;
         countEl.hidden = !inRoom;
@@ -229,6 +239,12 @@ export class UIManager {
     private static useStream(stream: MediaStream) {
         UIManager.stopMeter?.();
         UIManager.appUI.localAudioStream = stream;
+        Status.clear("mic");
+        // the microphone was unplugged or taken by the system
+        stream.getAudioTracks().forEach(track => track.addEventListener("ended", () => {
+            if (UIManager.appUI.localAudioStream !== stream) return;
+            Status.set("mic", "Your microphone stopped. Plug it back in, then leave and rejoin.", Priority.connection, "problem");
+        }));
         stream.getAudioTracks().forEach(track => track.enabled = !UIManager.muted);
         const meter = UIManager.appUI.muteButton.querySelector(".meter") as HTMLElement;
         UIManager.stopMeter = BindStreamAnimation(stream, UIManager.appUI.audioCtx!, meter);
@@ -237,8 +253,10 @@ export class UIManager {
     private static releaseMicrophone() {
         UIManager.stopMeter?.();
         UIManager.stopMeter = undefined;
-        UIManager.appUI.localAudioStream?.getTracks().forEach(track => track.stop());
+        const stream = UIManager.appUI.localAudioStream;
         UIManager.appUI.localAudioStream = undefined;
+        stream?.getTracks().forEach(track => track.stop());
+        Status.clear("mic");
     }
 
     /**
@@ -428,6 +446,7 @@ export class UIManager {
             button.className = "room-row";
             const name = document.createElement("span");
             name.className = "room-name";
+            name.dir = "auto";
             name.textContent = room.roomID;
             const people = document.createElement("span");
             people.className = "room-people";

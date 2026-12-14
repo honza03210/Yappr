@@ -41,6 +41,7 @@ export class PeerRow {
         line.className = "who-line";
         const name = document.createElement("span");
         name.className = "peer-name";
+        name.dir = "auto";
         name.textContent = username;
         const tag = document.createElement("span");
         tag.className = "on-air-tag";

@@ -117,6 +117,9 @@ button { cursor: pointer; }
     min-width: 0;
 }
 
+#channelName[data-size="m"] { font-size: clamp(2.75rem, 1.5rem + 4vw, 5rem); }
+#channelName[data-size="s"] { font-size: clamp(2rem, 1.25rem + 2.5vw, 3.25rem); line-height: 0.95; }
+
 .band-count {
     font: 600 1.125rem/1 var(--font-ui);
     white-space: nowrap;
@@ -173,6 +176,8 @@ button { cursor: pointer; }
     font-weight: 600;
     font-size: 1.0625rem;
     border-bottom-color: var(--label);
+    box-shadow: inset 0 3px 0 var(--label-ink);
+    cursor: pointer;
 }
 .status[data-tone="problem"] {
     background: var(--problem-ground);
@@ -546,8 +551,14 @@ input[aria-invalid="true"] { border-color: var(--problem); }
 /* ---------- phones ---------- */
 
 @media (max-width: 52rem) {
-    .band { padding: var(--s5) var(--s4) var(--s4); gap: var(--s4); }
-    .band-meta { gap: var(--s2); }
+    .band { flex-wrap: wrap; padding: var(--s4) var(--s4) var(--s4); gap: var(--s4); }
+    .band-meta {
+        order: -1;
+        width: 100%;
+        flex-direction: row;
+        justify-content: space-between;
+        align-items: center;
+    }
     .chip { font-size: 0.8125rem; padding: 0.25rem 0.5rem; }
     .status { padding: var(--s2) var(--s4); }
     .body { grid-template-columns: 1fr; }
