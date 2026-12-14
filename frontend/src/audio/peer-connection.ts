@@ -9,34 +9,85 @@ import {HandleNewReceivedStream} from "./stream-handling";
  * Class taking care of the connection between the peers - used to abstract Offer/Answer exchange
  */
 export class PeerConnection extends RTCPeerConnection {
-    async CreateOffer(signaling: Signaling, destID: string) {
-        this.createOffer({offerToReceiveAudio: true, offerToReceiveVideo: false})
-            .then(async sdp => {
-                await this.setLocalDescription(sdp);
-                signaling.Send({type: "offer", payload: {dest: destID, sdp: sdp, pfpUrl: UIManager.pfpUrl}});
-            })
-            .catch(error => {
-                console.error(error);
-            });
+    private restartAttempts = 0;
+    private restartTimer: number | undefined;
+
+    async CreateOffer(signaling: Signaling, destID: string, iceRestart = false) {
+        try {
+            const sdp = await this.createOffer({offerToReceiveAudio: true, offerToReceiveVideo: false, iceRestart});
+            await this.setLocalDescription(sdp);
+            signaling.Send({type: "offer", payload: {dest: destID, sdp: sdp, pfpUrl: UIManager.pfpUrl}});
+        } catch (error) {
+            console.error(error);
+        }
     }
 
+    /**
+     * Answers an offer - both the initial one and later renegotiations (ICE restarts)
+     */
     async CreateAnswer(signaling: Signaling, sdp: string | RTCSessionDescription, destID: string) {
-        this.setRemoteDescription(<RTCSessionDescriptionInit>sdp).then(() => {
-            this
-                .createAnswer({
-                    offerToReceiveVideo: false,
-                    offerToReceiveAudio: true,
-                })
-                .then(async sdp1 => {
-                    await this.setLocalDescription(sdp1);
-                    signaling.Send({type: "answer", payload: {dest: destID, sdp: sdp1}})
-                })
-                .catch(error => {
-                    console.error(error);
-                });
+        try {
+            await this.setRemoteDescription(<RTCSessionDescriptionInit>sdp);
+            const answer = await this.createAnswer();
+            await this.setLocalDescription(answer);
+            signaling.Send({type: "answer", payload: {dest: destID, sdp: answer}});
+        } catch (error) {
+            console.error(error);
+        }
+    }
+
+    /**
+     * Recovers a failed or long-disconnected connection with an ICE restart (new candidates, possibly via TURN).
+     * Only the side that sent the original offer restarts, so both peers never send offers at once.
+     */
+    EnableIceRestart(signaling: Signaling, destID: string) {
+        const isBroken = () => this.iceConnectionState === "failed" || this.iceConnectionState === "disconnected";
+        const schedule = (delay: number) => {
+            if (this.restartTimer !== undefined) return;
+            this.restartTimer = window.setTimeout(async () => {
+                this.restartTimer = undefined;
+                if (!isBroken() || this.signalingState === "closed") return;
+                if (this.restartAttempts >= MAX_ICE_RESTARTS) {
+                    console.warn(`giving up on connection to ${destID} after ${MAX_ICE_RESTARTS} ICE restarts`);
+                    return;
+                }
+                this.restartAttempts++;
+                console.log(`ICE restart #${this.restartAttempts} for ${destID}`);
+                await this.CreateOffer(signaling, destID, true);
+                // if the restart didn't help, no new state change may come - check again later
+                schedule(ICE_RESTART_CHECK_MS * this.restartAttempts);
+            }, delay);
+        };
+
+        this.addEventListener("iceconnectionstatechange", () => {
+            switch (this.iceConnectionState) {
+                case "connected":
+                case "completed":
+                    this.restartAttempts = 0;
+                    window.clearTimeout(this.restartTimer);
+                    this.restartTimer = undefined;
+                    break;
+                case "failed":
+                    schedule(0);
+                    break;
+                case "disconnected":
+                    // often recovers by itself (brief network hiccup), give it a moment
+                    schedule(ICE_DISCONNECTED_GRACE_MS);
+                    break;
+            }
         });
     }
+
+    override close() {
+        window.clearTimeout(this.restartTimer);
+        this.restartTimer = undefined;
+        super.close();
+    }
 }
+
+const MAX_ICE_RESTARTS = 5;
+const ICE_DISCONNECTED_GRACE_MS = 5000;
+const ICE_RESTART_CHECK_MS = 10000;
 
 /**
  * Handles the init. of the PeerConnection - Getting audio, setting up the visualization, binding ICE exchange events and data streams
@@ -96,9 +147,12 @@ export async function InitPeerConnection(signaling: Signaling, id: string, peerC
             })
         };
 
-        peerConnection.oniceconnectionstatechange = e => {
-            console.log(e);
+        peerConnection.oniceconnectionstatechange = () => {
+            console.log(`ICE connection to ${id}: ${peerConnection.iceConnectionState}`);
         };
+        if (offer) {
+            peerConnection.EnableIceRestart(signaling, id);
+        }
 
         let pannerInterval: number | undefined;
         peerConnection.ontrack = async ev => {

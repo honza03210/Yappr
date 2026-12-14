@@ -27,6 +27,8 @@ export class Signaling {
     clientPositions: ClientPositions | null = null;
     peerStats: { [p: string]: StatSample[] } | null = null;
     peerRunningIntervals: { [p: string]: number[] } = {};
+    /** the last join request, kept to rejoin the room after a signaling reconnect; null when not in a room */
+    joinPayload: { roomId: string, name: string, password: string, pfpUrl: string } | null = null;
     readonly credentialsReady: Promise<void>;
     private resolveCredentials!: () => void;
 

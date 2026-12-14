@@ -98,6 +98,11 @@ export class UIManager {
         });
 
         let signaling: Signaling = new Signaling(comm);
+        comm.on("disconnect", () => {
+            if (signaling.joinPayload) {
+                UIManager.appUI.errorMsgLabel.innerText = "Lost connection to the server, reconnecting...";
+            }
+        });
         signaling.Send({type: "listRooms", payload: {}});
         signaling.BindEvents({}, peerConnections, {}, positionsSocket);
 

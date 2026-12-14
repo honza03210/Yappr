@@ -26,6 +26,9 @@ function getHeadingVector(pitch: number, yaw: number) {
     return {x, y, z};
 }
 
+const RECONNECT_MIN_DELAY_MS = 1000;
+const RECONNECT_MAX_DELAY_MS = 10000;
+
 /**
  * Connects to specified websocket (or window), binds onopen, onmessage, onclose, onerror
  * @param communicator websocket | window to connect
@@ -39,18 +42,28 @@ export class ClientPositions extends Position {
     parentWindow: Window | null = null;
     sendPeerPositionsBack: boolean = false;
     address: string | null = null;
+    /** data channels of all connected peers, GAME_EVENT messages from the game are forwarded to them */
+    gameEventChannels = new Set<RTCDataChannel>();
+    private readonly token: string | null;
+    private reconnectDelay = RECONNECT_MIN_DELAY_MS;
 
-    constructor(communicator: string | Window) {
+    constructor(communicator: string | Window, token: string | null = null) {
         super();
+        this.token = token;
         if (typeof communicator === "string") {
-            // will be needed if connection fails
             this.address = communicator;
-            this.communicator = new WebSocket(communicator);
+            this.connect();
         } else {
             this.communicator = window;
             this.parentWindow = communicator;
+            this.BindWebSocketMessages(window);
         }
-        this.BindWebSocketMessages();
+    }
+
+    private connect() {
+        const socket = new WebSocket(this.address!);
+        this.communicator = socket;
+        this.BindWebSocketMessages(socket);
     }
 
     /**
@@ -83,24 +96,30 @@ export class ClientPositions extends Position {
     /**
      * Binds basic open, message, close end error events of the communicator - on message will fill its position
      * Special SERVER and GAME events are also transmitted and handled -> can be used as a networking layer for some arbitrary data exchange
+     * When the websocket closes, it reconnects with exponential backoff (the game may have been restarted)
      * @constructor
      */
-    BindWebSocketMessages() {
-        if (!this.communicator) {
-            return;
-        }
-        this.communicator.addEventListener("open", () => {
+    BindWebSocketMessages(communicator: WebSocket | Window) {
+        communicator.addEventListener("open", () => {
             console.log("Positions Connection opened");
+            this.reconnectDelay = RECONNECT_MIN_DELAY_MS;
+            // the game needs the token on every (re)connection to know which player this is
+            if (this.token !== null) this.Send(JSON.stringify({token: this.token}));
         });
 
-        this.communicator.addEventListener("message", (event: any) => {
-            if (!event.data) {
+        communicator.addEventListener("message", (event: any) => {
+            // a window may receive unrelated postMessages - only strings are ours
+            if (typeof event.data !== "string" || !event.data) {
                 return;
             }
             let data: string[] = event.data.split(";");
 
-            // this will be handled and bound upon data channel creation with every peer
-            if (data[0] == "GAME_EVENT") return;
+            if (data[0] == "GAME_EVENT") {
+                for (const dc of this.gameEventChannels) {
+                    if (dc.readyState === "open") dc.send(event.data);
+                }
+                return;
+            }
 
             if (data[0] == "SERVER_EVENT") {
                 switch (data[1]) {
@@ -146,21 +165,19 @@ export class ClientPositions extends Position {
             }
         });
 
-        this.communicator.addEventListener("close", () => {
-            this.PositionFormat = null;
-            this.communicator = null;
+        if (!(communicator instanceof WebSocket)) return;
+
+        communicator.addEventListener("error", (error: any) => {
+            // "close" always follows, reconnection is handled there
+            console.error("Positions WebSocket error:", error);
         });
 
-        this.communicator.addEventListener("error", (error: any) => {
-            if (this.parentWindow) {
-                return;
-            }
-            console.error("WebSocket error:", error);
-            setTimeout(() => {
-                this.communicator = new WebSocket(this.address!);
-                this.BindWebSocketMessages();
-            }, 5000)
+        communicator.addEventListener("close", () => {
+            if (this.communicator !== communicator) return;
+            this.PositionFormat = null;
             this.communicator = null;
+            setTimeout(() => this.connect(), this.reconnectDelay);
+            this.reconnectDelay = Math.min(this.reconnectDelay * 2, RECONNECT_MAX_DELAY_MS);
         });
     }
 }

@@ -29,14 +29,13 @@ export function RoomJoin(signaling: Signaling, peerConnections: {
     UIManager.appUI.nameInput.value = username;
     UIManager.appUI.nameInput.dispatchEvent(new Event("change"));
 
-    signaling.Send({
-        payload: {
-            roomId: UIManager.appUI.roomIDInput.value,
-            name: username,
-            password: UIManager.appUI.passwordInput.value,
-            pfpUrl: UIManager.pfpUrl
-        }, type: "join"
-    });
+    signaling.joinPayload = {
+        roomId: UIManager.appUI.roomIDInput.value,
+        name: username,
+        password: UIManager.appUI.passwordInput.value,
+        pfpUrl: UIManager.pfpUrl
+    };
+    signaling.Send({payload: signaling.joinPayload, type: "join"});
 }
 
 
@@ -58,7 +57,7 @@ export async function HandleUserDisconnect(userID: string, peerConnections: {
         peerConnections[userID].close();
         delete peerConnections[userID];
     }
-    for (const interval of signaling.peerRunningIntervals[userID]) {
+    for (const interval of signaling.peerRunningIntervals[userID] ?? []) {
         clearInterval(interval);
     }
     delete signaling.peerRunningIntervals[userID];

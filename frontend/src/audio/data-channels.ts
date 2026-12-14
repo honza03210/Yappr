@@ -11,18 +11,10 @@ import {ClientPositions, Position} from "../position/client-positions";
 export function BindPositionsChannel(dc: RTCDataChannel, id: string, clientPositions: ClientPositions, peerPositions: {
     [p: string]: Position
 }) {
-    if (clientPositions.communicator) {
-        clientPositions.communicator!.addEventListener("message", (event: any) => {
-            if (!event.data) {
-                return;
-            }
-            let data: string[] = event.data.split(";");
-            if (data[0] == "GAME_EVENT" && dc.readyState == "open") {
-                dc.send(event.data);
-                return;
-            }
-        });
-    }
+    // GAME_EVENT messages from the game are forwarded to this channel by ClientPositions
+    // (a single listener there survives reconnections of the game websocket)
+    clientPositions.gameEventChannels.add(dc);
+    dc.addEventListener("close", () => clientPositions.gameEventChannels.delete(dc));
 
     function startPositionsLoop() {
         peerPositions[id] = new Position();
