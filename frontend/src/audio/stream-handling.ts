@@ -107,7 +107,6 @@ export function UpdatePannerNodeFromPositions(panner: PannerNode, clientPosition
     const audioCtx = UIManager.appUI.audioCtx!;
     const t = audioCtx.currentTime;
     const listener = audioCtx.listener;
-    const zSign = clientPositions.PositionFormat === "mc" ? -1 : 1;
 
     function smooth(param: AudioParam, value: number) {
         param.cancelScheduledValues(t);
@@ -118,9 +117,9 @@ export function UpdatePannerNodeFromPositions(panner: PannerNode, clientPosition
     if (listener.positionX) {
         smooth(listener.positionX, clientPositions.x);
         smooth(listener.positionY, clientPositions.y);
-        smooth(listener.positionZ, clientPositions.z * zSign);
+        smooth(listener.positionZ, clientPositions.z);
     } else {
-        (listener as any).setPosition?.(clientPositions.x, clientPositions.y, clientPositions.z * zSign);
+        (listener as any).setPosition?.(clientPositions.x, clientPositions.y, clientPositions.z);
     }
 
     if (listener.forwardX) {
@@ -135,6 +134,6 @@ export function UpdatePannerNodeFromPositions(panner: PannerNode, clientPosition
     const peer = peerPositions[id]?.PositionFormat ? peerPositions[id] : clientPositions;
     smooth(panner.positionX, peer.x);
     smooth(panner.positionY, peer.y);
-    smooth(panner.positionZ, peer.z * zSign);
+    smooth(panner.positionZ, peer.z);
 }
 

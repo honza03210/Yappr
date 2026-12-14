@@ -1,4 +1,4 @@
-import {finiteOrZero, Position} from "../position/client-positions";
+import {Position, readPosition} from "../position/position";
 import type {Signaling} from "../signaling/signaling";
 
 /**
@@ -65,19 +65,8 @@ export function BindPositionsChannel(dc: RTCDataChannel, id: string, signaling: 
 
         // position message: "FORMAT;x;y;z;pitch;yaw"
         if (!/^[\w-]{1,32}$/.test(format)) return;
-        const [x, y, z, pitch, yaw] = data.slice(1, 6).map(finiteOrZero);
         const position = (peerPositions[id] ??= new Position());
-        position.PositionFormat = format;
-        // rebuilt from the parsed numbers, so a peer can't inject extra fields into messages for the game
-        position.RawPositions = [x, y, z, pitch, yaw].join(";");
-        // Minecraft is the only format that doesn't need to transform the coordinates in the game
-        // In the future, all games will need to transform the positions themselves, as keeping format
-        // converters here just is not sustainable
-        position.x = x;
-        position.y = y;
-        position.z = format == "mc" ? -z : z;
-        position.pitch = pitch;
-        position.yaw = yaw;
+        readPosition(position, format, data.slice(1));
 
         if (clientPositions.sendPeerPositionsBack) {
             clientPositions.SendServerEvent(`POSITION;${id};${position.RawPositions}`);
