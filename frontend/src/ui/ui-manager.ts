@@ -7,6 +7,7 @@ import {Signaling} from "../signaling/signaling";
 import {ClientPositions, Position} from "../position/client-positions";
 import {BindStreamAnimation} from "./visualization";
 import * as jdenticon from "jdenticon";
+import {getUrlParam} from "../configs/url-params";
 
 /**
  * Class that takes care of all the frontend UI update logic and state
@@ -38,9 +39,7 @@ export class UIManager {
      * reads the pfp_url from the url and displays it
      */
     static setPfp() {
-        const urlParams = new URLSearchParams(window.location.search);
-
-        UIManager.pfpUrl = urlParams.get("pfp_url") ?? "";
+        UIManager.pfpUrl = getUrlParam("pfp_url") ?? "";
         if (UIManager.pfpUrl.length > 6) {
             const pfp = document.createElement("img");
             pfp.classList.add("pfp");
@@ -76,10 +75,9 @@ export class UIManager {
      * @constructor
      */
     static PrefillFieldsFromUrl() {
-        const urlParams = new URLSearchParams(window.location.search);
-        UIManager.appUI.nameInput.value = urlParams.get("username") ?? "";
-        UIManager.appUI.roomIDInput.value = urlParams.get("room_id") ?? "";
-        UIManager.appUI.passwordInput.value = urlParams.get("password-INSECURE") ?? "";
+        UIManager.appUI.nameInput.value = getUrlParam("username") ?? "";
+        UIManager.appUI.roomIDInput.value = getUrlParam("room_id") ?? "";
+        UIManager.appUI.passwordInput.value = getUrlParam("password", "password-INSECURE") ?? "";
     }
 
     /**
@@ -180,7 +178,8 @@ export class UIManager {
                 button.innerText = "Join room";
                 button.classList.add("menu-button");
                 button.addEventListener("click", async () => {
-                    window.open(window.location.origin + `/?username=${UIManager.appUI.nameInput.value}&room_id=${room.roomID}&autojoin="true"`, "_blank");
+                    const params = new URLSearchParams({username: UIManager.appUI.nameInput.value, room_id: room.roomID, autojoin: "true"});
+                    window.open(`${window.location.origin}/?${params}`, "_blank");
                 })
                 div.appendChild(button);
                 return div;

@@ -6,7 +6,13 @@ All that is needed is creating a websocket server in the game (either locally or
 At this moment there is a working example of usage in a Minecraft [mod](https://github.com/honza03210/Yappr-minecraft-mod) (client side) and a [plugin](https://github.com/honza03210/Yappr-minecraft-plugin) (server side).
 The game generates azn url that passes the important parameters to the browser.
 
-```VOICE_CHAT_URL/?username=PLAYER_USERNAME&room_id=ROOM_NAME&websocket_address=POSITIONS_WEBSOCKET_ADDRESS:%d&user_token=USER_TOKEN&password-INSECURE=ROOM_PASSWORD&autojoin```
+```VOICE_CHAT_URL/#username=PLAYER_USERNAME&room_id=ROOM_NAME&websocket_address=POSITIONS_WEBSOCKET_ADDRESS:%d&user_token=USER_TOKEN&password=ROOM_PASSWORD&autojoin```
+
+Parameters can be put either after ```#``` (recommended) or after ```?```. Everything after ```#``` stays in the browser - it is never sent to the server, proxies or tunnels, so the password and token don't end up in any request log. The old ```?...&password-INSECURE=...``` form still works.
+
+#### Rooms and passwords
+- The first player to join a room sets its password; everyone after has to use the same one. Whoever claims a room name first owns it until the room empties, so game integrations should generate hard-to-guess room IDs (e.g. a random suffix) rather than predictable names.
+- Rooms with a password are private and not shown in the room list. Rooms without a password are listed publicly.
 
 Demo version of the voice chat working between players on LAN is [here](https://jaguar-magnetic-deer.ngrok-free.app/).
 

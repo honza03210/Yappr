@@ -7,6 +7,8 @@ export type Room = {
     // argon2 hash of the room password - a promise, so that it is registered synchronously by the
     // creator and concurrent joiners wait for it instead of racing to set their own password
     passwordHash: Promise<string | null>,
+    // rooms with a password are private - they are not shown in the public room list
+    listed: boolean,
 };
 
 /**

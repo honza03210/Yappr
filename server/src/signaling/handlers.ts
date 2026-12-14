@@ -21,8 +21,9 @@ const joinLimiter = new KeyedRateLimiter(10, 1 / 3);
 export function listRooms(state: RoomState, socket: Socket, repeat: boolean): void {
     if (!socket.connected) return;
     socket.emit("listRooms", {
-        roomsList: [...state.rooms.entries()].map(([roomID, room]) =>
-            ({roomID, numberOfUsers: room.members.size}))
+        roomsList: [...state.rooms.entries()]
+            .filter(([, room]) => room.listed && room.members.size > 0)
+            .map(([roomID, room]) => ({roomID, numberOfUsers: room.members.size}))
     });
     if (repeat) {
         setTimeout(() => listRooms(state, socket, true), 5000);
@@ -62,7 +63,7 @@ export async function handleJoin(state: RoomState, socket: Socket, data: unknown
         let hash: string | null;
         if (!room) {
             // room doesn't exist -> create it now (synchronously), its password is set by this first user
-            room = {members: new Map(), passwordHash: hashLimiter.run(() => argon2id.hash(password))};
+            room = {members: new Map(), passwordHash: hashLimiter.run(() => argon2id.hash(password)), listed: password === ""};
             state.rooms.set(roomId, room);
             hash = await room.passwordHash;
         } else {
