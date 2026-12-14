@@ -1,7 +1,17 @@
 import type {Server, Socket} from "socket.io";
 import argon2id from "argon2";
-import {RoomState} from "./state.js";
+import {type Room, RoomState} from "./state.js";
 import {sendUserCredentials} from "./credentials.js";
+import {ConcurrencyLimiter, KeyedRateLimiter} from "./rate-limit.js";
+import {parseCandidate, parseDest, parseJoin, parseSessionDescription} from "./validation.js";
+import {clientIp} from "./client-ip.js";
+
+// argon2 is deliberately CPU-heavy: cap how many hashes run at once and how many may wait,
+// so a flood of joins can't starve the server regardless of how many IPs it comes from
+const hashLimiter = new ConcurrencyLimiter(4, 32);
+
+// join attempts per IP: burst of 10, then one every 3 seconds (slows down password guessing)
+const joinLimiter = new KeyedRateLimiter(10, 1 / 3);
 
 
 /**
@@ -9,114 +19,130 @@ import {sendUserCredentials} from "./credentials.js";
  * the client's room listing fresh while connected.
  */
 export function listRooms(state: RoomState, socket: Socket, repeat: boolean): void {
-    try {
-        socket.emit("listRooms", {
-            roomsList: Object.entries(state.rooms).map(([roomID, users]) =>
-                ({roomID, numberOfUsers: Object.keys(users).length}))
-        });
-        if (repeat && socket.connected) {
-            setTimeout(() => { listRooms(state, socket, true); }, 5000);
-        }
-    } catch (err) {
-        console.log("Error: ", err);
+    if (!socket.connected) return;
+    socket.emit("listRooms", {
+        roomsList: [...state.rooms.entries()].map(([roomID, room]) =>
+            ({roomID, numberOfUsers: room.members.size}))
+    });
+    if (repeat) {
+        setTimeout(() => listRooms(state, socket, true), 5000);
     }
 }
 
 /**
- * Emits userIDs of others connected to a room to the given socket. Loops while the user is in a room.
+ * Emits userIDs of others connected to a room to the given socket. Loops while the user is in that room.
  */
 export function listUserIDs(state: RoomState, socket: Socket, roomID: string): void {
-    try {
-        const room = state.rooms[roomID];
-        if (!room || !socket.connected) return;
-        socket.emit("listUsers", {selfID: socket.id, userIDs: Object.keys(room)});
-        if (state.usernames[socket.id]) {
-            setTimeout(() => { listUserIDs(state, socket, roomID); }, 10000);
-        }
-    } catch (err) {
-        console.error("listUserIDs error:", err);
-    }
+    const room = state.rooms.get(roomID);
+    if (!room || !socket.connected || state.socketRooms.get(socket.id) !== roomID) return;
+    socket.emit("listUsers", {selfID: socket.id, userIDs: [...room.members.keys()]});
+    setTimeout(() => listUserIDs(state, socket, roomID), 10000);
 }
 
-export async function handleJoin(state: RoomState, socket: Socket, data: any): Promise<void> {
-    if (!data) return;
-    if (socket.rooms.size > 1) {
+export async function handleJoin(state: RoomState, socket: Socket, data: unknown): Promise<void> {
+    if (socket.data.joining || state.socketRooms.has(socket.id)) {
         socket.emit("error", {message: "You are already connected to a room"});
         return;
     }
-
-    const roomId: string = data.roomId;
-    // room exists -> try to join with received password
-    if (state.rooms[roomId]) {
-        if (!state.roomsPasswords[roomId]) {
-            socket.emit("error", {message: "Room not found"});
-            return;
-        }
-        if (!await argon2id.verify(state.roomsPasswords[roomId], data.password)) {
-            socket.emit("error", {message: "Invalid password"});
-            return;
-        }
-    // room doesn't exist -> it will be created and its password hash set by this first user's password
-    } else {
-        state.roomsPasswords[roomId] = await argon2id.hash(data.password);
-    }
-    socket.join(roomId);
-    socket.data.roomId = roomId;
-
-    // add the user to the room
-    if (state.rooms[roomId]) {
-        state.rooms[roomId][socket.id] = data.name;
-    } else {
-        state.rooms[roomId] = {};
-        state.rooms[roomId][socket.id] = data.name;
-    }
-
-    state.usernames[socket.id] = data.name;
-    socket.broadcast.to(socket.data.roomId).emit("PeerJoined", {
-        id: socket.id,
-        username: data.name,
-        pfpUrl: data.pfpUrl ?? ""
-    });
-    socket.emit("roomConnected", {selfID: socket.id, roomID: roomId});
-    await sendUserCredentials(socket, data.name);
-    setTimeout(() => { listUserIDs(state, socket, socket.data.roomId); }, 5000);
-}
-
-export function handleOffer(state: RoomState, io: Server, socket: Socket, payload: {dest: string, sdp: any, pfpUrl: any}): void {
-    if (!payload || !payload.dest || !payload.sdp) return;
-    if (!state.inSameRoom(socket, payload.dest)) {
+    const join = parseJoin(data);
+    if (!join) {
+        socket.emit("error", {message: "Invalid join request"});
         return;
     }
-    io.to(payload.dest).emit("getOffer", {
+    if (!joinLimiter.tryTake(clientIp(socket))) {
+        socket.emit("error", {message: "Too many join attempts, wait a moment"});
+        return;
+    }
+
+    const {roomId, name, password, pfpUrl} = join;
+    socket.data.joining = true;
+    let room: Room | undefined;
+    try {
+        room = state.rooms.get(roomId);
+        let hash: string | null;
+        if (!room) {
+            // room doesn't exist -> create it now (synchronously), its password is set by this first user
+            room = {members: new Map(), passwordHash: hashLimiter.run(() => argon2id.hash(password))};
+            state.rooms.set(roomId, room);
+            hash = await room.passwordHash;
+        } else {
+            // room exists -> try to join with the received password
+            hash = await room.passwordHash;
+            if (hash !== null) {
+                const valid = await hashLimiter.run(() => argon2id.verify(hash!, password));
+                if (valid === null) {
+                    hash = null;
+                } else if (!valid) {
+                    socket.emit("error", {message: "Invalid password"});
+                    return;
+                }
+            }
+        }
+        if (hash === null) {
+            socket.emit("error", {message: "Server is busy, try again in a moment"});
+            return;
+        }
+        // state may have changed while hashing
+        if (!socket.connected) return;
+        if (state.rooms.get(roomId) !== room) {
+            socket.emit("error", {message: "Room was closed, try again"});
+            return;
+        }
+
+        room.members.set(socket.id, {username: name, pfpUrl});
+        state.socketRooms.set(socket.id, roomId);
+        await socket.join(roomId);
+
+        socket.broadcast.to(roomId).emit("PeerJoined", {id: socket.id, username: name, pfpUrl});
+        socket.emit("roomConnected", {selfID: socket.id, roomID: roomId});
+        await sendUserCredentials(socket, name);
+        setTimeout(() => listUserIDs(state, socket, roomId), 5000);
+    } catch (err) {
+        console.error("join failed:", err);
+        socket.emit("error", {message: "Join failed"});
+    } finally {
+        socket.data.joining = false;
+        // the creator may have failed or disconnected before being added to the room
+        if (room) state.deleteRoomIfEmpty(roomId);
+    }
+}
+
+export function handleOffer(state: RoomState, io: Server, socket: Socket, payload: unknown): void {
+    const dest = parseDest(payload);
+    const sdp = parseSessionDescription((payload as { sdp?: unknown })?.sdp, "offer");
+    if (!dest || !sdp || !state.inSameRoom(socket, dest)) return;
+    const sender = state.roomOf(socket)!.members.get(socket.id)!;
+    io.to(dest).emit("getOffer", {
         id: socket.id,
-        sdp: payload.sdp,
-        username: state.usernames[socket.id],
-        pfpUrl: payload.pfpUrl
+        sdp,
+        username: sender.username,
+        pfpUrl: sender.pfpUrl,
     });
 }
 
-export function handleAnswerAck(state: RoomState, io: Server, socket: Socket, payload: {dest: string}): void {
-    if (!payload || !payload.dest) return;
-    if (!state.inSameRoom(socket, payload.dest)) return;
-    io.to(payload.dest).emit("getAnswerAck", {id: socket.id});
+export function handleAnswerAck(state: RoomState, io: Server, socket: Socket, payload: unknown): void {
+    const dest = parseDest(payload);
+    if (!dest || !state.inSameRoom(socket, dest)) return;
+    io.to(dest).emit("getAnswerAck", {id: socket.id});
 }
 
-export function handleAnswer(state: RoomState, io: Server, socket: Socket, payload: {dest: string, sdp: any}): void {
-    if (!payload || !payload.dest || !payload.sdp) return;
-    if (!state.inSameRoom(socket, payload.dest)) return;
-    io.to(payload.dest).emit("getAnswer", {id: socket.id, sdp: payload.sdp});
+export function handleAnswer(state: RoomState, io: Server, socket: Socket, payload: unknown): void {
+    const dest = parseDest(payload);
+    const sdp = parseSessionDescription((payload as { sdp?: unknown })?.sdp, "answer");
+    if (!dest || !sdp || !state.inSameRoom(socket, dest)) return;
+    io.to(dest).emit("getAnswer", {id: socket.id, sdp});
 }
 
-export function handleCandidate(state: RoomState, io: Server, socket: Socket, payload: {dest: string, candidate: RTCIceCandidate}): void {
-    if (!payload || !payload.dest || !payload.candidate) return;
-    if (!state.inSameRoom(socket, payload.dest)) return;
-    io.to(payload.dest).emit("getCandidate", {id: socket.id, candidate: payload});
+export function handleCandidate(state: RoomState, io: Server, socket: Socket, payload: unknown): void {
+    const dest = parseDest(payload);
+    const candidate = parseCandidate((payload as { candidate?: unknown })?.candidate);
+    if (!dest || !candidate || !state.inSameRoom(socket, dest)) return;
+    io.to(dest).emit("getCandidate", {id: socket.id, candidate: {candidate}});
 }
 
 export function handleRoomLeave(state: RoomState, socket: Socket): void {
-    if (socket.data.roomId) {
-        socket.leave(socket.data.roomId);
-        state.handleUserRoomDisconnected(socket);
-        socket.data.roomId = undefined;
-    }
+    const roomId = state.socketRooms.get(socket.id);
+    if (roomId === undefined) return;
+    state.handleUserRoomDisconnected(socket);
+    socket.leave(roomId);
 }

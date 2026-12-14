@@ -28,9 +28,9 @@
                     <audio id="localAudio" autoplay muted></audio>
                 </div>
                 <div style="display: flex; flex-direction: column">
-                        <label for="name">Username</label><input type="text" id="name"/>
-                        <label for="roomID">Room Name</label><input type="text" id="roomID"/>
-                        <label for="password">Password</label><input type="password" id="password"/>
+                        <label for="name">Username</label><input type="text" id="name" maxlength="32"/>
+                        <label for="roomID">Room Name</label><input type="text" id="roomID" maxlength="64"/>
+                        <label for="password">Password</label><input type="password" id="password" maxlength="128"/>
                         <div id="errorMsg"></div>
                         <button id="3DInitButton" class="menu-button hidden">3D View</button>
                         <button id="downloadStatsButton" class="menu-button">Download Statistics</button>

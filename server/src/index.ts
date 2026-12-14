@@ -5,6 +5,11 @@ import {fileURLToPath} from "url";
 import type {Server as HttpServer} from "http";
 import {signaling} from "./signaling/index.js"
 
+// Last line of defense: a bug in one handler must not take down every room on the server
+process.on("unhandledRejection", (reason) => {
+    console.error("Unhandled promise rejection:", reason);
+});
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
