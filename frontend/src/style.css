@@ -90,6 +90,14 @@ button { cursor: pointer; }
 }
 
 .icon-sprite { display: none; }
+.sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
 .icon {
     width: 1.25rem;
     height: 1.25rem;
@@ -485,7 +493,9 @@ input[type="text"]:focus-visible, input[type="password"]:focus-visible {
     border-color: var(--label);
     box-shadow: inset 0 0 0 1px var(--label);
 }
-input[aria-invalid="true"] { border-color: var(--problem); }
+input[aria-invalid="true"],
+input[aria-invalid="true"]:focus-visible { border-color: var(--problem); }
+input[aria-invalid="true"]:focus-visible { box-shadow: inset 0 0 0 1px var(--problem); }
 
 .check {
     display: grid;
@@ -684,7 +694,7 @@ input[aria-invalid="true"] { border-color: var(--problem); }
     .peer-mute:hover { border-color: var(--text-soft); }
     .chip:hover { border-color: var(--label-ink); color: var(--label-ink); }
     .chip[data-linked="true"]:hover { background: var(--label-ink-soft); border-color: var(--label-ink-soft); color: var(--label); }
-    input[type="text"]:hover, input[type="password"]:hover { border-color: var(--text-soft); }
+    input[type="text"]:not([aria-invalid="true"]):hover, input[type="password"]:not([aria-invalid="true"]):hover { border-color: var(--text-soft); }
     .key-primary:hover { background: var(--label-bright); }
     .quiet:hover { color: var(--text); border-color: var(--text-faint); }
     .leave:hover { background: var(--problem-ground); border-color: var(--problem); }

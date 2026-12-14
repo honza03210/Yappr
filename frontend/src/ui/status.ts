@@ -30,7 +30,12 @@ function render() {
     for (const message of messages.values()) {
         if (!top || message.priority >= top.priority) top = message;
     }
-    if (line.textContent !== (top?.text ?? "")) line.textContent = top?.text ?? "";
+    if (line.textContent !== (top?.text ?? "")) {
+        line.textContent = top?.text ?? "";
+        // only messages with a priority are news; the standing line (priority 0) isn't announced
+        const announce = document.getElementById("statusAnnounce");
+        if (announce && top && top.priority > 0) announce.textContent = top.text;
+    }
     if (top && top.tone !== "info") line.dataset.tone = top.tone;
     else delete line.dataset.tone;
     if (top?.tag) line.dataset.tag = top.tag;

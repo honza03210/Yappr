@@ -37,7 +37,9 @@
     </div>
 </header>
 
-<div class="status" id="statusLine" role="status" aria-live="polite"></div>
+<div class="status" id="statusLine"></div>
+<!-- screen readers hear events and problems, not the standing line under the band -->
+<div class="sr-only" id="statusAnnounce" role="status" aria-live="polite"></div>
 
 <main class="body">
     <section class="people" aria-labelledby="peopleHeading">
@@ -95,7 +97,7 @@
                 <span class="avatar" id="selfAvatar"></span>
                 <span><span class="you-name" id="selfName" dir="auto"></span><span class="you-sub">You</span></span>
             </div>
-            <button type="button" id="muteButton" class="mic-key" aria-pressed="false" aria-keyshortcuts="M">
+            <button type="button" id="muteButton" class="mic-key" aria-pressed="false" aria-keyshortcuts="M" aria-label="Mute microphone">
                 <span class="mic-icon"><svg class="icon"><use href="#i-mic"/></svg></span>
                 <span class="mic-label">Mic on</span>
                 <span class="mic-hint">Press M to mute</span>

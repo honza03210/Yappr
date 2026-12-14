@@ -97,7 +97,9 @@ export class PeerRow {
 
     setSpeaking(speaking: boolean) {
         const value = String(speaking);
-        if (this.root.dataset.speaking !== value) this.root.dataset.speaking = value;
+        if (this.root.dataset.speaking === value) return;
+        this.root.dataset.speaking = value;
+        this.render();
     }
 
     setMuted(muted: boolean) {
@@ -149,7 +151,9 @@ export class PeerRow {
             || (muted ? "Muted for you" : this.positionText);
         if (this.stateText.textContent !== text) this.stateText.textContent = text;
         const where = this.distance === Infinity ? "" : `, ${Math.round(this.distance)} ${SPOKEN_UNIT} away`;
-        this.root.setAttribute("aria-label", `${this.username}${where}${text ? ". " + text : ""}`);
+        // part of the row's name, read when someone moves to it (not a live region: it would never stop talking)
+        const speaking = this.root.dataset.speaking === "true" ? ", speaking" : "";
+        this.root.setAttribute("aria-label", `${this.username}${speaking}${where}${text ? ". " + text : ""}`);
     }
 }
 

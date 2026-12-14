@@ -119,7 +119,13 @@ export class UIManager {
         });
         ui.roomIDInput.addEventListener("change", () => UIManager.updateRoomHint());
         document.getElementById("gameLink")!.addEventListener("click", () => Status.flash(gameLinkExplanation(UIManager.gameLinked), 10000));
-        ui.passwordInput.addEventListener("input", () => ui.passwordInput.removeAttribute("aria-invalid"));
+        // fixing a field clears its error
+        ui.joinForm.addEventListener("input", event => {
+            const field = event.target as HTMLInputElement;
+            if (field.getAttribute("aria-invalid") !== "true") return;
+            field.removeAttribute("aria-invalid");
+            UIManager.showFormError("");
+        });
 
         ui.muteButton.addEventListener("click", () => UIManager.setMuted(!UIManager.muted));
         document.addEventListener("keydown", event => {
@@ -403,7 +409,6 @@ export class UIManager {
         const wasReconnecting = UIManager.state === "reconnecting";
         Status.clear("connection");
         UIManager.showFormError("");
-        UIManager.appUI.passwordInput.removeAttribute("aria-invalid");
         const name = UIManager.appUI.nameInput.value;
         const generated = GENERATED_NAME.test(name);
         if (!generated) storeName(name);
@@ -449,12 +454,25 @@ export class UIManager {
         }
     }
 
+    /** Shows a form error under the field it is about (or above Join), and clears every other one */
     static showFormError(message: string, field?: HTMLInputElement) {
-        UIManager.appUI.errorMsgLabel.textContent = message;
-        if (field) {
+        const ui = UIManager.appUI;
+        const error = ui.errorMsgLabel;
+        for (const input of ui.joinForm.querySelectorAll("input")) {
+            input.removeAttribute("aria-invalid");
+            const describedBy = (input.getAttribute("aria-describedby") ?? "").split(" ").filter(id => id && id !== error.id);
+            if (describedBy.length) input.setAttribute("aria-describedby", describedBy.join(" "));
+            else input.removeAttribute("aria-describedby");
+        }
+        error.textContent = message;
+        if (field && message) {
+            field.closest(".field")!.after(error);
             field.setAttribute("aria-invalid", "true");
+            field.setAttribute("aria-describedby", `${field.getAttribute("aria-describedby") ?? ""} ${error.id}`.trim());
             field.focus();
             field.select();
+        } else {
+            ui.joinButton.before(error);
         }
     }
 

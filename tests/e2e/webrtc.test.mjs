@@ -203,7 +203,15 @@ test("retrying after a wrong password sends a single join", async () => {
     assert.match(strip, /Couldn't join/);
     assert.doesNotMatch(strip, /Joining/);
     assert.equal(await bob.$eval("#channelName", e => e.textContent), "e2e-retry");
-    await bob.$eval("#password", e => e.value = "pw");
+    // the error sits under the password field and is part of its description
+    assert.ok(await bob.$eval("#errorMsg", e => !!e.previousElementSibling?.querySelector("#password")));
+    assert.match(await bob.$eval("#password", e => e.getAttribute("aria-describedby")), /errorMsg/);
+    // fixing the field clears its error
+    await bob.$eval("#password", e => e.value = "");
+    await bob.bringToFront();
+    await bob.type("#password", "pw");
+    assert.equal(await bob.$eval("#password", e => e.getAttribute("aria-invalid")), null);
+    assert.equal(await bob.$eval("#errorMsg", e => e.textContent), "");
     await bob.click("#joinRoomButton");
     await waitConnected(bob);
     await sleep(1500);
