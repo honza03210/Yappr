@@ -26,6 +26,15 @@ function getHeadingVector(pitch: number, yaw: number) {
     return {x, y, z};
 }
 
+/**
+ * Parses a number, anything not finite (NaN, Infinity, garbage) becomes 0 - non-finite values would
+ * make the WebAudio panner throw on every update
+ */
+export function finiteOrZero(value: string | undefined): number {
+    const n = parseFloat(value ?? "");
+    return Number.isFinite(n) ? n : 0;
+}
+
 const RECONNECT_MIN_DELAY_MS = 1000;
 const RECONNECT_MAX_DELAY_MS = 10000;
 
@@ -108,8 +117,11 @@ export class ClientPositions extends Position {
         });
 
         communicator.addEventListener("message", (event: any) => {
-            // a window may receive unrelated postMessages - only strings are ours
+            // a window may receive unrelated postMessages - only strings from the embedding page are ours
             if (typeof event.data !== "string" || !event.data) {
+                return;
+            }
+            if (this.parentWindow && event.source !== this.parentWindow) {
                 return;
             }
             let data: string[] = event.data.split(";");
@@ -132,37 +144,22 @@ export class ClientPositions extends Position {
             }
 
             this.RawPositions = data.slice(1, data.length).join(";");
-            try {
-                this.PositionFormat = data[0];
-                // This is a simplification done only for positions for Minecraft
-                // this is not a sustainable way to handle positions, the game integrations
-                // should be the ones handling conversion into WebAudio format
-                if (this.PositionFormat == "mc") {
-                    this.x = parseFloat(data[1]);
-                    this.y = parseFloat(data[2]);
-                    this.z = -parseFloat(data[3]);
-
-                    this.pitch = Math.max(Math.min(90, parseFloat(data[4])), -90);
-                    this.yaw = Math.max(Math.min(360, parseFloat(data[5])), -180);
-
-                    this.heading = GetMinecraftHeadingVector(this.pitch, this.yaw);
-                } else {
-                    this.x = parseFloat(data[1]);
-                    this.y = parseFloat(data[2]);
-                    this.z = parseFloat(data[3]);
-                    if (Number.isNaN(this.x)) this.x = 0;
-                    if (Number.isNaN(this.y)) this.y = 0;
-                    if (Number.isNaN(this.z)) this.z = 0;
-
-                    // clamp the pitch and yaw
-                    this.pitch = Math.max(Math.min(90, parseFloat(data[4])), -90);
-                    this.yaw = Math.max(Math.min(360, parseFloat(data[5])), -180);
-                    if (Number.isNaN(this.pitch)) this.pitch = 0;
-                    if (Number.isNaN(this.yaw)) this.yaw = 0;
-                    this.heading = getHeadingVector(this.pitch, this.yaw);
-                }
-            } catch (e) {
-                console.error(e);
+            this.PositionFormat = data[0];
+            const [x, y, z, pitch, yaw] = data.slice(1, 6).map(finiteOrZero);
+            // clamp the pitch and yaw
+            this.pitch = Math.max(Math.min(90, pitch), -90);
+            this.yaw = Math.max(Math.min(360, yaw), -180);
+            this.x = x;
+            this.y = y;
+            // This is a simplification done only for positions for Minecraft
+            // this is not a sustainable way to handle positions, the game integrations
+            // should be the ones handling conversion into WebAudio format
+            if (this.PositionFormat == "mc") {
+                this.z = -z;
+                this.heading = GetMinecraftHeadingVector(this.pitch, this.yaw);
+            } else {
+                this.z = z;
+                this.heading = getHeadingVector(this.pitch, this.yaw);
             }
         });
 
